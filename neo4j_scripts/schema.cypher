@@ -53,6 +53,17 @@ CREATE CONSTRAINT `suggestion_id_Suggestion_uniq` IF NOT EXISTS
 FOR (n: `Suggestion`)
 REQUIRE (n.`suggestion_id`) IS UNIQUE;
 
+// INDEX creation
+// --------------
+//
+// Normal (NON-unique) indexes: identical copies share a sha256, and file names repeat across folders.
+CREATE INDEX `file_sha256_idx` IF NOT EXISTS
+FOR (n: `File`)
+ON (n.`sha256`);
+CREATE INDEX `file_name_idx` IF NOT EXISTS
+FOR (n: `File`)
+ON (n.`file_name`);
+
 :param {
   idsToSkip: []
 };
@@ -71,6 +82,9 @@ CALL {
   MERGE (n: `File` { `file_id`: row.`file_id` })
   SET n.`file_id` = row.`file_id`
   SET n.`path` = row.`path`
+  SET n.`file_name` = row.`file_name`
+  SET n.`sha256` = row.`sha256`
+  SET n.`size_bytes` = toInteger(trim(row.`size_bytes`))
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
   SET n.`date_time_created` = datetime(row.`date_time_created`)
@@ -98,7 +112,6 @@ CALL {
   MERGE (n: `Photo` { `photo_id`: row.`photo_id` })
   SET n.`photo_id` = row.`photo_id`
   SET n.`latitude` = toFloat(trim(row.`latitude`))
-  SET n.`person_count` = toInteger(trim(row.`person_count`))
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
   SET n.`datetime_taken` = datetime(row.`datetime_taken`)
@@ -112,15 +125,10 @@ CALL {
   WITH row
   MERGE (n: `StorageLocation` { `storage_id`: row.`storage_id` })
   SET n.`storage_id` = row.`storage_id`
-  SET n.`file_count` = toInteger(trim(row.`file_count`))
   SET n.`name` = row.`storage_location_name`
   SET n.`type` = row.`storage_location_type`
-  SET n.`photo_count` = toInteger(trim(row.`photo_count`))
-  // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
-  // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  SET n.`last_updated` = datetime(row.`last_updated`)
-  SET n.`photo_percentage` = toFloat(trim(row.`photo_percentage`))
-  SET n.`file_percentage` = toFloat(trim(row.`file_percentage`))
+  // Aggregates (file_count, photo_count, photo_percentage, file_percentage, last_updated)
+  // are NOT loaded from CSV; they are recomputed in the AGGREGATE block at the end.
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_4) AS row
@@ -199,7 +207,7 @@ CALL {
   MERGE (source)-[r: `OF_PERSON`]->(target)
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  // SET r.`matching_date` = datetime(row.`matching_date`)
+  SET r.`matching_date` = datetime(row.`matching_date`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_10) AS row
@@ -212,7 +220,7 @@ CALL {
   SET r.`read_only` = toLower(trim(row.`read_only`)) IN ['1','true','yes']
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  // SET r.`sharing_date` = datetime(row.`sharing_date`)
+  SET r.`sharing_date` = datetime(row.`sharing_date`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_11) AS row
@@ -242,7 +250,7 @@ CALL {
   MERGE (source)-[r: `STORED_ON`]->(target)
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  // SET r.`last_date_verified` = datetime(row.`last_date_verified`)
+  SET r.`last_date_verified` = datetime(row.`last_date_verified`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_14) AS row
@@ -280,3 +288,30 @@ CALL {
   MATCH (target: `File` { `file_id`: row.`file_id` })
   MERGE (source)-[r: `REFERENCED_IN`]->(target)
 } IN TRANSACTIONS OF 10000 ROWS;
+
+
+// AGGREGATE recompute
+// -------------------
+//
+// Runs after every load. Aggregates are derived from the graph, never loaded from CSV.
+
+// Photo.person_count = number of Faces DETECTED_IN the Photo
+MATCH (p: `Photo`)
+SET p.`person_count` = COUNT { (: `Face`)-[: `DETECTED_IN`]->(p) };
+
+// StorageLocation: file_count, photo_count, percentages (2 decimals), last_updated
+MATCH (ap: `Photo`)
+WITH count(ap) AS total_photos
+MATCH (af: `File`)
+WITH total_photos, count(af) AS total_files
+MATCH (s: `StorageLocation`)
+CALL (s) {
+  MATCH (s)<-[: `STORED_ON`]-(f: `File`)
+  OPTIONAL MATCH (f)-[: `FILE_OF`]->(p: `Photo`)
+  RETURN count(f) AS fc, count(DISTINCT p) AS pc
+}
+SET s.`file_count` = fc,
+    s.`photo_count` = pc,
+    s.`photo_percentage` = CASE total_photos WHEN 0 THEN 0.0 ELSE round(pc * 100.0 / total_photos, 2) END,
+    s.`file_percentage` = CASE total_files WHEN 0 THEN 0.0 ELSE round(fc * 100.0 / total_files, 2) END,
+    s.`last_updated` = datetime();
