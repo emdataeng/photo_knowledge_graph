@@ -1,0 +1,12 @@
+services:
+  neo4j:
+    image: neo4j:2026.10.2
+    container_name: photo_project_graph
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - "./neo4j_db:/data"
+      - "./data:/import"
+    env_file:
+      - .env

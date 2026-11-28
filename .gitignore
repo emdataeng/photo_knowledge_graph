@@ -1,0 +1,12 @@
+# secrets and private data — never commit
+.env
+neo4j_db/
+
+# data/: ignore everything except data/test/ (synthetic test CSVs only)
+data/*
+!data/test/
+
+# Python clutter
+__pycache__/
+*.pyc
+.venv/
