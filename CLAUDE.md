@@ -45,6 +45,8 @@ photo_project/
 - `photo_id` = SHA-256 of the file content (identical copies collapse into one Photo)
 
 ## Workflow (each time there are new photos)
+Python runs from the project venv: `.venv\Scripts\python` (dependencies in `requirements.txt`).
+
 1. Run `scan_photos.py` → CSVs in `data/real/` (user runs this, not Claude).
 2. Run the load script with `file_path_root = 'file:///real/'`.
 3. The load uses MERGE, so re-running is safe.
