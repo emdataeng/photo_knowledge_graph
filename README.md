@@ -1,0 +1,129 @@
+# Photo Knowledge Graph
+
+A personal photo knowledge graph in [Neo4j](https://neo4j.com/docs/), running locally in Docker.
+It records where every copy of every photo is stored, finds duplicates, and links photos to
+people, faces and events.
+
+> **Status:** work in progress. See [docs/roadmap.md](docs/roadmap.md) for what is done and what is next.
+> Sections marked *(planned)* describe agreed designs that are not built yet.
+
+## Core idea
+
+- **Photo** = the logical image, identified by the SHA-256 of its content.
+- **File** = one physical copy at one location.
+- **Duplicates** = several Files pointing (`FILE_OF`) to one Photo.
+- **StorageLocation** = one scanned source (a laptop folder, an external drive...).
+
+The full model (constraints, indexes, nodes, relationships, properties) is defined in
+[`neo4j_scripts/schema.cypher`](neo4j_scripts/schema.cypher), the **source of truth**.
+Model changes are made in that file and committed, never directly in Neo4j.
+Decisions and their reasons are in [docs/adr/](docs/adr/README.md).
+
+## Privacy by design
+
+The photo library is private; this repository is public.
+
+- Real photos live **outside** the project (path in the `PHOTO_ROOT` environment variable).
+- Real scan output goes to `data/real/`, which is never committed.
+- Development and tests use **synthetic** images only (`tests/fixtures/`).
+- `.gitignore` excludes `.env`, `neo4j_db/`, and everything in `data/` except `data/test/`.
+- Scripts print counts only; anything that could contain a path goes to a log file in the
+  (ignored) output folder.
+
+See [ADR 0003](docs/adr/0003-privacy-boundary.md).
+
+## Project structure
+
+```
+photo_project/
+├── scan_photos.py        ← scanner: photos → CSVs (planned)
+├── compose.yaml          ← Neo4j container(s)
+├── requirements.txt      ← Python dependencies (Pillow)
+├── neo4j_scripts/
+│   └── schema.cypher     ← model + load script (source of truth)
+├── tests/
+│   ├── make_fixtures.py  ← generates the synthetic test images
+│   └── fixtures/         ← synthetic JPGs, expected.json, README (test cases)
+├── data/                 ← mounted to /import in Neo4j
+│   ├── test/             ← CSVs from scanning tests/fixtures/ (committed)
+│   └── real/             ← CSVs from scanning PHOTO_ROOT (never committed)
+├── neo4j_db/             ← real database files (never committed)
+├── docs/
+│   ├── roadmap.md        ← status and next steps
+│   └── adr/              ← architecture decision records
+├── .env                  ← NEO4J_AUTH, PHOTO_ROOT (never committed)
+└── CLAUDE.md             ← working rules for the AI assistant
+```
+
+## Setup
+
+Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12.
+
+1. **Environment file.** Create `.env` in the project root with:
+   - `NEO4J_AUTH=neo4j/<your-password>` ([Neo4j Docker auth](https://neo4j.com/docs/operations-manual/current/docker/introduction/))
+   - `PHOTO_ROOT=<folder with your real photos>`
+2. **Python environment** ([venv docs](https://docs.python.org/3/library/venv.html)):
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements.txt
+   ```
+   Optional: `.venv\Scripts\Activate.ps1` so that `python` means the venv's Python.
+3. **Start Neo4j:**
+   ```powershell
+   docker compose up -d
+   ```
+   Browser: http://localhost:7474. The image version is pinned
+   ([ADR 0008](docs/adr/0008-pin-neo4j-image-version.md)).
+
+## How the scanner works *(planned)*
+
+`scan_photos.py` walks a folder and writes the CSVs that `schema.cypher` loads.
+
+```powershell
+.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"]
+```
+
+For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`):
+
+| Value | How it is computed |
+|---|---|
+| `photo_id`, `File.sha256` | SHA-256 of the file content: identical copies → same Photo |
+| `file_id` | hash of the file's path (exact formula: [ADR 0006](docs/adr/0006-file-id-from-storage-and-relative-path.md)) |
+| `storage_id` | slug of `--location-name` ([ADR 0004](docs/adr/0004-storage-location-is-one-scan-source.md)) |
+| `datetime_taken` | EXIF `DateTimeOriginal` (fallback `DateTimeDigitized`), ISO 8601; empty if missing |
+| `latitude`, `longitude` | EXIF GPS → decimal degrees, negative for S/W; empty if missing |
+| `file_name`, `size_bytes`, `date_time_created` | from the file system |
+
+Rules:
+- Each Photo is written once to `photos.csv`, however many copies exist.
+- Scan-owned CSVs (files, photos, storage_locations, file_of, stored_on) are rewritten on every scan.
+  All other CSVs (persons, faces, events, ...) are created empty if missing and **never overwritten**,
+  so hand-entered data survives re-scans.
+- Aggregates (counts, percentages) are not in the CSVs; the load script recomputes them
+  ([ADR 0002](docs/adr/0002-cypher-schema-is-source-of-truth.md)).
+
+## Loading into Neo4j
+
+Each time there are new photos:
+
+1. Scan into `data/real/` (command above).
+2. Run `neo4j_scripts/schema.cypher` with `file_path_root = 'file:///real/'`
+   (how the parameter is set: [ADR 0007](docs/adr/0007-file-path-root-set-at-run-time.md), proposed).
+3. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
+
+## Testing
+
+- **Synthetic fixtures:** `tests/fixtures/` holds 8 generated JPGs covering normal EXIF, missing GPS,
+  south/west GPS, no EXIF, a re-saved copy and an exact duplicate. The cases and expected values are
+  in [tests/fixtures/README.md](tests/fixtures/README.md) and `expected.json`. Regenerate with
+  `.venv\Scripts\python tests\make_fixtures.py`.
+- **Separate test database** *(planned, [ADR 0005](docs/adr/0005-separate-test-database.md)):*
+  a second container that only starts with a Compose profile and only sees `data/test/`:
+  ```powershell
+  docker compose --profile test up -d     # test browser: http://localhost:7475
+  ```
+  Test data never touches the real database.
+
+## License
+
+Not chosen yet.

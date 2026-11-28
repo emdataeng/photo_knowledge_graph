@@ -4,6 +4,9 @@
 Personal photo knowledge graph in Neo4j, running locally in Docker via `compose.yaml`.
 Credentials are in `.env`. Explain clearly and concisely.
 
+**Current status and next step:** read `docs/roadmap.md` at the start of a session.
+Decisions and their reasons: `docs/adr/`. Record new decisions there as new ADRs.
+
 ## Working rules
 - Before writing or changing any code or config, explain the plan and wait for confirmation.
 - Work one step at a time; stop after each step for the user's OK.
