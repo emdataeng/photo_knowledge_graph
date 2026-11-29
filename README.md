@@ -26,7 +26,7 @@ The photo library is private; this repository is public.
 - Real photos live **outside** the project (path in the `PHOTO_ROOT` environment variable).
 - Real scan output goes to `data/real/`, which is never committed.
 - Development and tests use **synthetic** images only (`tests/fixtures/`).
-- `.gitignore` excludes `.env`, `neo4j_db/`, and everything in `data/` except `data/test/`.
+- `.gitignore` excludes `.env`, `neo4j_db/`, `neo4j_db_test/`, and everything in `data/` except `data/test/`.
 - Scripts print counts only; anything that could contain a path goes to a log file in the
   (ignored) output folder.
 
@@ -48,6 +48,7 @@ photo_project/
 │   ├── test/             ← CSVs from scanning tests/fixtures/ (committed)
 │   └── real/             ← CSVs from scanning PHOTO_ROOT (never committed)
 ├── neo4j_db/             ← real database files (never committed)
+├── neo4j_db_test/        ← test database files (never committed, can be wiped)
 ├── docs/
 │   ├── roadmap.md        ← status and next steps
 │   └── adr/              ← architecture decision records
@@ -72,7 +73,7 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
    ```powershell
    docker compose up -d
    ```
-   Browser: http://localhost:7474. The image version is pinned
+   This starts only the real database (service `neo4j-real`). Browser: http://localhost:7474. The image version is pinned
    ([ADR 0008](docs/adr/0008-pin-neo4j-image-version.md)).
 
 ## How the scanner works *(planned)*
@@ -119,8 +120,8 @@ Each time there are new photos:
   south/west GPS, no EXIF, a re-saved copy and an exact duplicate. The cases and expected values are
   in [tests/fixtures/README.md](tests/fixtures/README.md) and `expected.json`. Regenerate with
   `.venv\Scripts\python tests\make_fixtures.py`.
-- **Separate test database** *(planned, [ADR 0005](docs/adr/0005-separate-test-database.md)):*
-  a second container that only starts with a Compose profile and only sees `data/test/`:
+- **Separate test database** ([ADR 0005](docs/adr/0005-separate-test-database.md)):
+  a second service, `neo4j-test`, that only starts with a Compose profile and only sees `data/test/`:
   ```powershell
   docker compose --profile test up -d     # test browser: http://localhost:7475
   ```

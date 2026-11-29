@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-29 · **Resume at:** Step 5B — `compose.yaml` (test container + scripts mount).
+**Last updated:** 2026-11-29 · **Resume at:** Step 5C — `load.cypher` (`file_path_root`, `:param` lines, `source_ref`).
 
 ## Steps
 
@@ -10,7 +10,7 @@
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
-| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done |
+| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done, 5B done |
 | 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
@@ -77,12 +77,16 @@ CSV columns (must match `load.cypher`):
 | suggestion_for.csv | suggestion_id, photo_id |
 | referenced_in.csv | suggestion_id, file_id |
 
-### B. `compose.yaml` ← next
-- Test container as in [ADR 0005](adr/0005-separate-test-database.md) (includes the scripts mount).
-- Add `./neo4j_scripts:/scripts:ro` to the real container ([ADR 0009](adr/0009-scripts-folder-mounted-load-cypher.md)).
-- Add `neo4j_db_test/` to `.gitignore`; mention the test container in `CLAUDE.md`.
+### B. `compose.yaml` ✅ (2026-11-29)
+- Test service `neo4j-test` as in [ADR 0005](adr/0005-separate-test-database.md) (includes the scripts mount).
+- Real service renamed `neo4j` → `neo4j-real` (container `photo_project_graph_real`), with
+  `./neo4j_scripts:/scripts:ro` ([ADR 0009](adr/0009-scripts-folder-mounted-load-cypher.md)).
+- `neo4j_db/` (mockup data only) deleted; both databases start empty.
+- `neo4j_db_test/` in `.gitignore`; test container in `CLAUDE.md`.
+- **User to do:** remove the old container `photo_project_graph` (Docker Desktop, or
+  `docker rm photo_project_graph`).
 
-### C. `load.cypher`
+### C. `load.cypher` ← next
 - Remove `file_path_root`; turn both `:param { ... }` maps into `:param name => value` lines
   ([ADR 0007](adr/0007-file-path-root-set-at-run-time.md)).
 - Load `StorageLocation.source_ref` ([ADR 0010](adr/0010-storage-location-source-ref.md)).

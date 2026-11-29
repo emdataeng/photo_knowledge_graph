@@ -1,6 +1,7 @@
 # secrets and private data — never commit
 .env
 neo4j_db/
+neo4j_db_test/
 
 # data/: ignore everything except data/test/ (synthetic test CSVs only)
 data/*

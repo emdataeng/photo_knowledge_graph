@@ -19,7 +19,7 @@ Decisions and their reasons: `docs/adr/`. Record new decisions there as new ADRs
 - Only run scripts against TEST data (`tests/fixtures/` → `data/test/`).
   The user runs the real scan and load and shares only error messages, never data rows.
 - Never print `.env` values; refer to variable names only.
-- The repo will be public: `.gitignore` must exclude `.env`, `neo4j_db/`, and everything
+- The repo will be public: `.gitignore` must exclude `.env`, `neo4j_db/`, `neo4j_db_test/`, and everything
   in `data/` except `data/test/` (synthetic data only). `data/real/` must never be committed.
 
 ## Project structure
@@ -29,8 +29,9 @@ photo_project/
 ├── data/             ← mounted to /import in Neo4j (only test/ is committed)
 │   ├── test/         ← CSVs from scanning tests/fixtures/
 │   └── real/         ← CSVs from scanning PHOTO_ROOT (NEVER read)
-├── neo4j_db/         ← Neo4j database, mounted to /data (gitignored)
-├── neo4j_scripts/    ← Cypher script(s) defining the graph model
+├── neo4j_db/         ← real Neo4j database, mounted to /data (gitignored)
+├── neo4j_db_test/    ← test Neo4j database (gitignored, can be wiped any time)
+├── neo4j_scripts/    ← Cypher scripts (load.cypher defines the model), mounted to /scripts:ro
 ├── .env              ← credentials + PHOTO_ROOT (never print values)
 └── compose.yaml
 ```
@@ -55,3 +56,5 @@ Python runs from the project venv: `.venv\Scripts\python` (dependencies in `requ
 3. The load uses MERGE, so re-running is safe.
 
 For testing: scan `tests/fixtures/` → `data/test/`, load with `file_path_root = 'file:///test/'`.
+Test loads go into the test container only (service `neo4j-test`, container `photo_project_graph_test`,
+`docker compose --profile test up -d`, browser on port 7475), never into `neo4j-real`.

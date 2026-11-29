@@ -1,12 +1,30 @@
 services:
-  neo4j:
+  # Real photo graph. Starts with: docker compose up -d
+  neo4j-real:
     image: neo4j:2026.10.2
-    container_name: photo_project_graph
+    container_name: photo_project_graph_real
     ports:
       - "7474:7474"
       - "7687:7687"
     volumes:
       - "./neo4j_db:/data"
       - "./data:/import"
+      - "./neo4j_scripts:/scripts:ro"
+    env_file:
+      - .env
+
+  # Test graph (ADR 0005). Starts only with: docker compose --profile test up -d
+  # Sees only data/test, so real CSVs are unreachable from here.
+  neo4j-test:
+    image: neo4j:2026.10.2
+    container_name: photo_project_graph_test
+    profiles: ["test"]
+    ports:
+      - "7475:7474"
+      - "7688:7687"
+    volumes:
+      - "./neo4j_db_test:/data"
+      - "./data/test:/import/test:ro"
+      - "./neo4j_scripts:/scripts:ro"
     env_file:
       - .env
