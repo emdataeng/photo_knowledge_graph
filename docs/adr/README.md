@@ -8,11 +8,13 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 
 | # | Decision | Status |
 |---|---|---|
-| [0001](0001-photo-vs-file-and-ids.md) | Photo vs File, and how IDs are built | Accepted (file_id detail: see 0006) |
-| [0002](0002-cypher-schema-is-source-of-truth.md) | The `.cypher` file is the source of truth; aggregates are recomputed | Accepted |
+| [0001](0001-photo-vs-file-and-ids.md) | Photo vs File, and how IDs are built | Accepted (file_id refined by 0006) |
+| [0002](0002-cypher-schema-is-source-of-truth.md) | The `.cypher` file is the source of truth; aggregates are recomputed | Accepted (file renamed: see 0009) |
 | [0003](0003-privacy-boundary.md) | Real photo metadata never leaves the machine | Accepted |
-| [0004](0004-storage-location-is-one-scan-source.md) | A StorageLocation = one scanned source folder | Accepted |
+| [0004](0004-storage-location-is-one-scan-source.md) | A StorageLocation = one scanned source folder | Accepted (extended by 0010) |
 | [0005](0005-separate-test-database.md) | Test data goes into a separate Neo4j container | Accepted |
-| [0006](0006-file-id-from-storage-and-relative-path.md) | `file_id` from storage_id + relative path | **Proposed** |
-| [0007](0007-file-path-root-set-at-run-time.md) | `file_path_root` is set at run time, not in the script | **Proposed** |
+| [0006](0006-file-id-from-storage-and-relative-path.md) | `file_id` from storage_id + relative path | Accepted |
+| [0007](0007-file-path-root-set-at-run-time.md) | `file_path_root` is set at run time, not in the script | Accepted |
 | [0008](0008-pin-neo4j-image-version.md) | Pin the Neo4j Docker image version | Accepted |
+| [0009](0009-scripts-folder-mounted-load-cypher.md) | Scripts folder mounted read-only; `schema.cypher` → `load.cypher` | Accepted |
+| [0010](0010-storage-location-source-ref.md) | `StorageLocation.source_ref` as a safety check on the location name | Accepted |

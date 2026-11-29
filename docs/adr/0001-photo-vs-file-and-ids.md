@@ -1,6 +1,6 @@
 # 0001 — Photo vs File, and how IDs are built
 
-- **Status:** Accepted (2026-11-28). The `file_id` formula may be refined by [0006](0006-file-id-from-storage-and-relative-path.md).
+- **Status:** Accepted (2026-11-28). The `file_id` formula is refined by [0006](0006-file-id-from-storage-and-relative-path.md).
 
 ## Context
 The same picture often exists as several copies (backups, exports, phone + laptop).

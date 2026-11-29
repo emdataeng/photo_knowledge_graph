@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-28 · **Resume at:** Step 5 — answer the open questions, then build.
+**Last updated:** 2026-11-29 · **Resume at:** Step 5B — `compose.yaml` (test container + scripts mount).
 
 ## Steps
 
@@ -10,30 +10,36 @@
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
-| 5 | `scan_photos.py`, test container, test load + checks | ⏸ Planned — see below |
+| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done |
 | 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
-## Open questions (answer before Step 5 starts)
+## Decisions made for Step 5 (2026-11-29)
 
-1. **`file_id` formula** — keep the full-path hash, or switch to `storage_id + relative path`?
-   See [ADR 0006](adr/0006-file-id-from-storage-and-relative-path.md). Recommended: switch.
-2. **`file_path_root` at run time** — OK to take it out of the `:param` block?
-   See [ADR 0007](adr/0007-file-path-root-set-at-run-time.md).
-3. **Test container** — OK as in [ADR 0005](adr/0005-separate-test-database.md)? And also mount
-   `./neo4j_scripts:/scripts:ro` into the real container, so the same script can run there?
+1. **`file_id`** = SHA-256 of `storage_id + "/" + relative path` — [ADR 0006](adr/0006-file-id-from-storage-and-relative-path.md).
+2. **`source_ref`** on StorageLocation (`vol:<serial>:<folder>`, cloud prefixes later) as a
+   warning-only safety check — [ADR 0010](adr/0010-storage-location-source-ref.md).
+3. **`file_path_root`** passed at run time; `:param` maps become one-line `:param name => value` —
+   [ADR 0007](adr/0007-file-path-root-set-at-run-time.md).
+4. **Scripts folder** mounted read-only into both containers; `schema.cypher` renamed to
+   `load.cypher` — [ADR 0009](adr/0009-scripts-folder-mounted-load-cypher.md).
 
-## Step 5 plan (agreed in outline, not yet built)
+## Step 5 plan
+
+Order: B → C → A → D (containers and script first, so the scanner can be tested as soon as it exists).
 
 ### A. `scan_photos.py` (project root)
 
 ```powershell
-.venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" [--location-type "local disk"]
+.venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" --source-ref "test:fixtures" [--location-type "local disk"]
 ```
 
 - Walks `--source` recursively; extensions `.jpg .jpeg .png .tif .tiff .heic .heif` (any case).
-- IDs: `photo_id` = `sha256` = SHA-256 of content (read in 1 MB chunks); `file_id` per open question 1;
+- IDs: `photo_id` = `sha256` = SHA-256 of content (read in 1 MB chunks);
+  `file_id` as in [ADR 0006](adr/0006-file-id-from-storage-and-relative-path.md);
   `storage_id` = slug of `--location-name` ([ADR 0004](adr/0004-storage-location-is-one-scan-source.md)).
+- `source_ref` detected from the volume serial unless `--source-ref` is given; warnings as in
+  [ADR 0010](adr/0010-storage-location-source-ref.md).
 - EXIF via Pillow:
   - `datetime_taken` = `DateTimeOriginal`, else `DateTimeDigitized`, else empty; ISO 8601;
     `OffsetTimeOriginal` appended when present (otherwise Neo4j treats the time as UTC).
@@ -48,13 +54,13 @@
   are created **header-only if missing** and **never overwritten**, so hand-made data survives re-scans.
 - **Privacy:** terminal shows counts only; details (with paths) go to `<out>/scan_errors.log`.
 
-CSV columns (must match `schema.cypher`):
+CSV columns (must match `load.cypher`):
 
 | File | Columns |
 |---|---|
 | files.csv | file_id, path, file_name, sha256, size_bytes, date_time_created |
 | photos.csv | photo_id, datetime_taken, latitude, longitude |
-| storage_locations.csv | storage_id, storage_location_name, storage_location_type |
+| storage_locations.csv | storage_id, storage_location_name, storage_location_type, source_ref |
 | file_of.csv | file_id, photo_id |
 | stored_on.csv | file_id, storage_id, last_date_verified |
 | persons.csv | person_id, first_name, last_name, birth_date |
@@ -71,23 +77,32 @@ CSV columns (must match `schema.cypher`):
 | suggestion_for.csv | suggestion_id, photo_id |
 | referenced_in.csv | suggestion_id, file_id |
 
-### B. Test container
-As in [ADR 0005](adr/0005-separate-test-database.md); add `neo4j_db_test/` to `.gitignore`
-and mention the test container in `CLAUDE.md`.
+### B. `compose.yaml` ← next
+- Test container as in [ADR 0005](adr/0005-separate-test-database.md) (includes the scripts mount).
+- Add `./neo4j_scripts:/scripts:ro` to the real container ([ADR 0009](adr/0009-scripts-folder-mounted-load-cypher.md)).
+- Add `neo4j_db_test/` to `.gitignore`; mention the test container in `CLAUDE.md`.
 
-### C. `schema.cypher`
-`file_path_root` change as in [ADR 0007](adr/0007-file-path-root-set-at-run-time.md).
+### C. `load.cypher`
+- Remove `file_path_root`; turn both `:param { ... }` maps into `:param name => value` lines
+  ([ADR 0007](adr/0007-file-path-root-set-at-run-time.md)).
+- Load `StorageLocation.source_ref` ([ADR 0010](adr/0010-storage-location-source-ref.md)).
 
 ### D. Test run and checks
 1. Scan `tests/fixtures` → `data/test/`.
 2. `docker compose --profile test up -d`.
-3. Load inside the container with `cypher-shell -f /scripts/schema.cypher` and
-   `file_path_root = 'file:///test/'`; password taken from the container's `NEO4J_AUTH`, never printed.
+3. Load: `docker exec photo_project_graph_test cypher-shell -f /scripts/load.cypher --param "file_path_root => 'file:///test/'"`;
+   password taken from the container's `NEO4J_AUTH`, never printed.
 4. Show node/relationship counts and recomputed aggregates; compare with
    `tests/fixtures/expected.json` (8 Files, 7 Photos).
 5. Verify that empty CSV cells arrive as `null`, not `''` (`datetime('')` would fail).
+6. Verify that the `:param name => value` lines work under cypher-shell.
 
 ## Ideas for later
+- **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
+  stay in the graph. Needs a design (e.g. mark Files not seen in the latest scan of a location, then
+  review/delete) and its own script in `neo4j_scripts/`.
+- **Cloud sources** (OneDrive, Google Drive...): new `source_ref` prefix per provider
+  ([ADR 0010](adr/0010-storage-location-source-ref.md)); scanning method to be designed.
 - Unit tests (pytest) for the scanner, using `tests/fixtures/expected.json` as the reference.
 - `.gitattributes` to fix line endings (`* text=auto`, `*.jpg binary`).
 - Update `CALL { WITH row ... }` to the newer `CALL (row) { ... }` syntax (removes deprecation warnings).

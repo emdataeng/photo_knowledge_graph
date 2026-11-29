@@ -15,7 +15,7 @@ people, faces and events.
 - **StorageLocation** = one scanned source (a laptop folder, an external drive...).
 
 The full model (constraints, indexes, nodes, relationships, properties) is defined in
-[`neo4j_scripts/schema.cypher`](neo4j_scripts/schema.cypher), the **source of truth**.
+[`neo4j_scripts/load.cypher`](neo4j_scripts/load.cypher), the **source of truth**.
 Model changes are made in that file and committed, never directly in Neo4j.
 Decisions and their reasons are in [docs/adr/](docs/adr/README.md).
 
@@ -40,7 +40,7 @@ photo_project/
 ├── compose.yaml          ← Neo4j container(s)
 ├── requirements.txt      ← Python dependencies (Pillow)
 ├── neo4j_scripts/
-│   └── schema.cypher     ← model + load script (source of truth)
+│   └── load.cypher       ← model + load script (source of truth)
 ├── tests/
 │   ├── make_fixtures.py  ← generates the synthetic test images
 │   └── fixtures/         ← synthetic JPGs, expected.json, README (test cases)
@@ -77,7 +77,7 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
 
 ## How the scanner works *(planned)*
 
-`scan_photos.py` walks a folder and writes the CSVs that `schema.cypher` loads.
+`scan_photos.py` walks a folder and writes the CSVs that `load.cypher` loads.
 
 ```powershell
 .venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"]
@@ -88,8 +88,9 @@ For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`):
 | Value | How it is computed |
 |---|---|
 | `photo_id`, `File.sha256` | SHA-256 of the file content: identical copies → same Photo |
-| `file_id` | hash of the file's path (exact formula: [ADR 0006](docs/adr/0006-file-id-from-storage-and-relative-path.md)) |
+| `file_id` | SHA-256 of `storage_id + "/" + path relative to --source` ([ADR 0006](docs/adr/0006-file-id-from-storage-and-relative-path.md)) |
 | `storage_id` | slug of `--location-name` ([ADR 0004](docs/adr/0004-storage-location-is-one-scan-source.md)) |
+| `source_ref` | `vol:<volume serial>:<folder>`, used to warn about a mistyped or reused location name ([ADR 0010](docs/adr/0010-storage-location-source-ref.md)) |
 | `datetime_taken` | EXIF `DateTimeOriginal` (fallback `DateTimeDigitized`), ISO 8601; empty if missing |
 | `latitude`, `longitude` | EXIF GPS → decimal degrees, negative for S/W; empty if missing |
 | `file_name`, `size_bytes`, `date_time_created` | from the file system |
@@ -107,8 +108,9 @@ Rules:
 Each time there are new photos:
 
 1. Scan into `data/real/` (command above).
-2. Run `neo4j_scripts/schema.cypher` with `file_path_root = 'file:///real/'`
-   (how the parameter is set: [ADR 0007](docs/adr/0007-file-path-root-set-at-run-time.md), proposed).
+2. Run `neo4j_scripts/load.cypher` with `file_path_root = 'file:///real/'`
+   (set at run time: [ADR 0007](docs/adr/0007-file-path-root-set-at-run-time.md);
+   run with cypher-shell inside the container: [ADR 0009](docs/adr/0009-scripts-folder-mounted-load-cypher.md)).
 3. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
 
 ## Testing

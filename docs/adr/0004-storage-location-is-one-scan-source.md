@@ -1,6 +1,6 @@
 # 0004 — A StorageLocation = one scanned source folder
 
-- **Status:** Accepted (2026-11-28)
+- **Status:** Accepted (2026-11-28). Extended by [0010](0010-storage-location-source-ref.md) (`source_ref` safety check).
 
 ## Context
 `StorageLocation` nodes describe where Files are kept. Options considered:

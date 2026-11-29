@@ -1,6 +1,6 @@
 # 0002 — The `.cypher` file is the source of truth; aggregates are recomputed
 
-- **Status:** Accepted (2026-11-28)
+- **Status:** Accepted (2026-11-28). The file was renamed to `load.cypher` by [0009](0009-scripts-folder-mounted-load-cypher.md).
 
 ## Context
 The model was drafted in the Neo4j Data Importer, which generated `neo4j_scripts/schema.cypher`
