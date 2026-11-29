@@ -83,7 +83,7 @@ CALL {
   WITH row
   MERGE (n: `File` { `file_id`: row.`file_id` })
   SET n.`file_id` = row.`file_id`
-  SET n.`path` = row.`path`
+  SET n.`path` = row.`path` // relative to the location's scanned folder (ADR 0011)
   SET n.`file_name` = row.`file_name`
   SET n.`sha256` = row.`sha256`
   SET n.`size_bytes` = toInteger(trim(row.`size_bytes`))
@@ -254,6 +254,7 @@ CALL {
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
   SET r.`last_date_verified` = datetime(row.`last_date_verified`)
+  SET r.`last_scan_id` = row.`scan_id` // ADR 0012: the scan that last saw this File here
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_14) AS row

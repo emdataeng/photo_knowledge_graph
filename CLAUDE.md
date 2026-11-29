@@ -45,16 +45,22 @@ photo_project/
   Duplicates = several Files pointing to one Photo.
 
 ## ID decisions
-- `file_id` = hash of the file's full path
+- `file_id` = SHA-256 of `storage_id + "/" + path relative to --source` (ADR 0006)
 - `photo_id` = SHA-256 of the file content (identical copies collapse into one Photo)
+- `File.path` is relative to the scanned folder; never write absolute paths to CSVs (ADR 0011)
+- Every scan has a `scan_id`, in every row of the 5 scan-owned CSVs (ADR 0012)
 
 ## Workflow (each time there are new photos)
 Python runs from the project venv: `.venv\Scripts\python` (dependencies in `requirements.txt`).
+Once per storage location (the user runs steps 1–3 on real data, not Claude):
 
-1. Run `scan_photos.py` → CSVs in `data/real/` (user runs this, not Claude).
-2. Run the load script with `file_path_root = 'file:///real/'`.
-3. The load uses MERGE, so re-running is safe.
+1. Run `scan_photos.py` → CSVs in `data/real/`.
+2. Run `scan_photos.py --verify --out data\real` → must print `OK`.
+3. Run `load.cypher` with `file_path_root = 'file:///real/'`.
+4. The load uses MERGE, so re-running is safe.
 
-For testing: scan `tests/fixtures/` → `data/test/`, load with `file_path_root = 'file:///test/'`.
+For testing: scan `tests/fixtures/` → `data/test/` with `--location-name "fixtures" --source-ref "test:fixtures"`,
+verify, load with `file_path_root = 'file:///test/'`. Re-scans change the committed test CSVs
+(new scan_id/times); only commit them when the scanner changed, otherwise `git restore data/test`.
 Test loads go into the test container only (service `neo4j-test`, container `photo_project_graph_test`,
 `docker compose --profile test up -d`, browser on port 7475), never into `neo4j-real`.

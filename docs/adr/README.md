@@ -18,3 +18,5 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 | [0008](0008-pin-neo4j-image-version.md) | Pin the Neo4j Docker image version | Accepted |
 | [0009](0009-scripts-folder-mounted-load-cypher.md) | Scripts folder mounted read-only; `schema.cypher` → `load.cypher` | Accepted |
 | [0010](0010-storage-location-source-ref.md) | `StorageLocation.source_ref` as a safety check on the location name | Accepted |
+| [0011](0011-file-path-relative-to-location.md) | `File.path` is relative to the scanned folder | Accepted |
+| [0012](0012-scan-id-manifest-and-verify.md) | Every scan has a `scan_id`; manifest, verify and registry | Accepted |

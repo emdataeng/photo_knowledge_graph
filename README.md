@@ -36,7 +36,7 @@ See [ADR 0003](docs/adr/0003-privacy-boundary.md).
 
 ```
 photo_project/
-├── scan_photos.py        ← scanner: photos → CSVs (planned)
+├── scan_photos.py        ← scanner: photos → CSVs, and --verify
 ├── compose.yaml          ← Neo4j container(s)
 ├── requirements.txt      ← Python dependencies (Pillow)
 ├── neo4j_scripts/
@@ -76,43 +76,54 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
    This starts only the real database (service `neo4j-real`). Browser: http://localhost:7474. The image version is pinned
    ([ADR 0008](docs/adr/0008-pin-neo4j-image-version.md)).
 
-## How the scanner works *(planned)*
+## How the scanner works
 
 `scan_photos.py` walks a folder and writes the CSVs that `load.cypher` loads.
 
 ```powershell
-.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"]
+.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"]
+.venv\Scripts\python scan_photos.py --verify --out data\real
 ```
 
-For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`):
+For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`, any case):
 
 | Value | How it is computed |
 |---|---|
 | `photo_id`, `File.sha256` | SHA-256 of the file content: identical copies → same Photo |
-| `file_id` | SHA-256 of `storage_id + "/" + path relative to --source` ([ADR 0006](docs/adr/0006-file-id-from-storage-and-relative-path.md)) |
+| `file_id` | SHA-256 of `storage_id + "/" + File.path` ([ADR 0006](docs/adr/0006-file-id-from-storage-and-relative-path.md)) |
+| `File.path` | path relative to `--source`, forward slashes ([ADR 0011](docs/adr/0011-file-path-relative-to-location.md)) |
 | `storage_id` | slug of `--location-name` ([ADR 0004](docs/adr/0004-storage-location-is-one-scan-source.md)) |
-| `source_ref` | `vol:<volume serial>:<folder>`, used to warn about a mistyped or reused location name ([ADR 0010](docs/adr/0010-storage-location-source-ref.md)) |
-| `datetime_taken` | EXIF `DateTimeOriginal` (fallback `DateTimeDigitized`), ISO 8601; empty if missing |
-| `latitude`, `longitude` | EXIF GPS → decimal degrees, negative for S/W; empty if missing |
+| `source_ref` | `vol:<volume serial>:<folder>`, detected (or `--source-ref`); used to warn about a mistyped or reused location name ([ADR 0010](docs/adr/0010-storage-location-source-ref.md)) |
+| `datetime_taken` | EXIF `DateTimeOriginal` (fallback `DateTimeDigitized`), ISO 8601, `OffsetTimeOriginal` appended if present; empty if missing |
+| `latitude`, `longitude` | EXIF GPS → decimal degrees (6 places), negative for S/W; empty if missing |
 | `file_name`, `size_bytes`, `date_time_created` | from the file system |
+| `scan_id` | one per run, in every row of the scan-owned CSVs ([ADR 0012](docs/adr/0012-scan-id-manifest-and-verify.md)) |
 
 Rules:
 - Each Photo is written once to `photos.csv`, however many copies exist.
 - Scan-owned CSVs (files, photos, storage_locations, file_of, stored_on) are rewritten on every scan.
   All other CSVs (persons, faces, events, ...) are created empty if missing and **never overwritten**,
   so hand-entered data survives re-scans.
+- Files are written to `<out>/.tmp/` first and moved into place at the end; `scan_manifest.json`
+  (scan_id, row counts, checksums) is written last. `--verify` checks the CSVs against it.
+- `locations_registry.csv` remembers every location scanned into that folder, for the `source_ref` check.
+- Unreadable images (e.g. HEIC without a plugin) still get File and Photo rows, with empty EXIF fields.
+- The terminal shows counts only; details go to `<out>/scan_errors.log` (relative paths only).
 - Aggregates (counts, percentages) are not in the CSVs; the load script recomputes them
   ([ADR 0002](docs/adr/0002-cypher-schema-is-source-of-truth.md)).
 
 ## Loading into Neo4j
 
-Each time there are new photos:
+Each time there are new photos, **once per storage location** (the CSVs only hold the latest scan;
+the load only adds, so loading after each scan builds up the full graph):
 
 1. Scan into `data/real/` (command above).
-2. Run `neo4j_scripts/load.cypher` with `file_path_root = 'file:///real/'`
+2. Verify: `scan_photos.py --verify --out data\real` must print `OK`.
+3. Run `neo4j_scripts/load.cypher` with `file_path_root = 'file:///real/'`
    (set at run time: [ADR 0007](docs/adr/0007-file-path-root-set-at-run-time.md);
    run with cypher-shell inside the container: [ADR 0009](docs/adr/0009-scripts-folder-mounted-load-cypher.md)).
-3. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
+4. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
+   `STORED_ON.last_scan_id` records which scan last saw each File.
 
 ## Testing
 
@@ -120,6 +131,14 @@ Each time there are new photos:
   south/west GPS, no EXIF, a re-saved copy and an exact duplicate. The cases and expected values are
   in [tests/fixtures/README.md](tests/fixtures/README.md) and `expected.json`. Regenerate with
   `.venv\Scripts\python tests\make_fixtures.py`.
+- **Test scan:** `data/test/` holds the committed CSVs from scanning the fixtures:
+  ```powershell
+  .venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
+  ```
+  **Note:** every re-scan changes these CSVs even when nothing changed (new `scan_id`,
+  `last_date_verified` and manifest; `date_time_created` differs after a fresh checkout).
+  Only re-scan and commit `data/test/` when the scanner changed; otherwise `git restore data/test`
+  ([ADR 0012](docs/adr/0012-scan-id-manifest-and-verify.md)).
 - **Separate test database** ([ADR 0005](docs/adr/0005-separate-test-database.md)):
   a second service, `neo4j-test`, that only starts with a Compose profile and only sees `data/test/`:
   ```powershell

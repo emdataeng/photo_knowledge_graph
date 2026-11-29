@@ -1,0 +1,2 @@
+storage_id,storage_location_name,source_ref,first_scan_id,last_scan_id
+fixtures,fixtures,test:fixtures,20261129T181746Z-f654,20261129T181746Z-f654

@@ -1,0 +1,2 @@
+storage_id,storage_location_name,storage_location_type,source_ref,scan_id
+fixtures,fixtures,local disk,test:fixtures,20261129T181746Z-f654

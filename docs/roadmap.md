@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-29 · **Resume at:** Step 5A — `scan_photos.py`.
+**Last updated:** 2026-11-29 · **Resume at:** Step 5D — start the test container and run the first test load.
 
 ## Steps
 
@@ -10,7 +10,7 @@
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
-| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done, 5B + 5C done |
+| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, 5A + 5B + 5C done; 5D (test load) next |
 | 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
@@ -23,12 +23,19 @@
    [ADR 0007](adr/0007-file-path-root-set-at-run-time.md).
 4. **Scripts folder** mounted read-only into both containers; `schema.cypher` renamed to
    `load.cypher` — [ADR 0009](adr/0009-scripts-folder-mounted-load-cypher.md).
+5. **`File.path`** relative to the scanned folder — [ADR 0011](adr/0011-file-path-relative-to-location.md).
+6. **`scan_id`** in every scan-owned CSV row, safe write order + `scan_manifest.json`, `--verify`,
+   `locations_registry.csv`, `STORED_ON.last_scan_id`; re-scans changing the test CSVs is accepted
+   (option A) — [ADR 0012](adr/0012-scan-id-manifest-and-verify.md).
 
 ## Step 5 plan
 
 Order: B → C → A → D (containers and script first, so the scanner can be tested as soon as it exists).
 
-### A. `scan_photos.py` (project root) ← next
+### A. `scan_photos.py` (project root) ✅ (2026-11-29)
+
+Test scan of `tests/fixtures`: 8 files, 7 photos, 0 errors; `--verify` OK; all values match
+`expected.json`; no absolute paths in `data/test/`.
 
 ```powershell
 .venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" --source-ref "test:fixtures" [--location-type "local disk"]
@@ -58,11 +65,11 @@ CSV columns (must match `load.cypher`):
 
 | File | Columns |
 |---|---|
-| files.csv | file_id, path, file_name, sha256, size_bytes, date_time_created |
-| photos.csv | photo_id, datetime_taken, latitude, longitude |
-| storage_locations.csv | storage_id, storage_location_name, storage_location_type, source_ref |
-| file_of.csv | file_id, photo_id |
-| stored_on.csv | file_id, storage_id, last_date_verified |
+| files.csv | file_id, path, file_name, sha256, size_bytes, date_time_created, scan_id |
+| photos.csv | photo_id, datetime_taken, latitude, longitude, scan_id |
+| storage_locations.csv | storage_id, storage_location_name, storage_location_type, source_ref, scan_id |
+| file_of.csv | file_id, photo_id, scan_id |
+| stored_on.csv | file_id, storage_id, last_date_verified, scan_id |
 | persons.csv | person_id, first_name, last_name, birth_date |
 | faces.csv | face_id, accessories, age_in_photo, person_of_interest |
 | detected_in.csv | face_id, photo_id, identified_by_model |
@@ -91,8 +98,8 @@ CSV columns (must match `load.cypher`):
   ([ADR 0007](adr/0007-file-path-root-set-at-run-time.md)).
 - Load `StorageLocation.source_ref` ([ADR 0010](adr/0010-storage-location-source-ref.md)).
 
-### D. Test run and checks
-1. Scan `tests/fixtures` → `data/test/`.
+### D. Test run and checks ← next
+1. Scan `tests/fixtures` → `data/test/` ✅ (done in 5A), then `--verify`.
 2. `docker compose --profile test up -d`.
 3. Load: `docker exec photo_project_graph_test cypher-shell -f /scripts/load.cypher --param "file_path_root => 'file:///test/'"`;
    password taken from the container's `NEO4J_AUTH`, never printed.
@@ -100,11 +107,15 @@ CSV columns (must match `load.cypher`):
    `tests/fixtures/expected.json` (8 Files, 7 Photos).
 5. Verify that empty CSV cells arrive as `null`, not `''` (`datetime('')` would fail).
 6. Verify that the `:param name => value` lines work under cypher-shell.
+7. Check `STORED_ON.last_scan_id` = the scan_id in `scan_manifest.json`.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
-  stay in the graph. Needs a design (e.g. mark Files not seen in the latest scan of a location, then
-  review/delete) and its own script in `neo4j_scripts/`.
+  stay in the graph. Basis is in place: `STORED_ON.last_scan_id` older than the location's latest
+  scan = not found on disk ([ADR 0012](adr/0012-scan-id-manifest-and-verify.md)). Still needs a
+  review/delete design and its own script in `neo4j_scripts/`.
+- Optional Cypher-side check in `load.cypher` that all CSVs share one `scan_id` (needs a clean way to
+  stop a cypher-shell script; see ADR 0012).
 - **Cloud sources** (OneDrive, Google Drive...): new `source_ref` prefix per provider
   ([ADR 0010](adr/0010-storage-location-source-ref.md)); scanning method to be designed.
 - Unit tests (pytest) for the scanner, using `tests/fixtures/expected.json` as the reference.

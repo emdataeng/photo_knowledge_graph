@@ -6,6 +6,9 @@ neo4j_db_test/
 # data/: ignore everything except data/test/ (synthetic test CSVs only)
 data/*
 !data/test/
+# scanner by-products: log changes every run, .tmp/ only exists during a scan
+data/test/scan_errors.log
+data/test/.tmp/
 
 # Python clutter
 __pycache__/

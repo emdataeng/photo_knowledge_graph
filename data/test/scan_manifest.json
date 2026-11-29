@@ -1,0 +1,28 @@
+{
+  "scan_id": "20261129T181746Z-f654",
+  "storage_id": "fixtures",
+  "started": "2026-11-29T19:17:46+01:00",
+  "finished": "2026-11-29T19:17:46+01:00",
+  "csv": {
+    "files.csv": {
+      "rows": 8,
+      "sha256": "4eefcb9af13ffc9f16321fd4d5e0a31ed7960efe10423a82f8281853ca5f8ac0"
+    },
+    "photos.csv": {
+      "rows": 7,
+      "sha256": "35f96ec50b941338b3885d29f7301b922f49ef29f2686413d370ebbc1e7acb43"
+    },
+    "storage_locations.csv": {
+      "rows": 1,
+      "sha256": "d5e38a8b8417e0a91abf197b3cc0b8dca488b104a236aa104d1feb794ffc3c9f"
+    },
+    "file_of.csv": {
+      "rows": 8,
+      "sha256": "cd56b3592fc0fae12703d4cca14ab97d7293763bde72433d3cc69ee72f5f057f"
+    },
+    "stored_on.csv": {
+      "rows": 8,
+      "sha256": "fe910c58226e5932879a488d150fd534fc1208787591ebcc96580e26c732c4ee"
+    }
+  }
+}
