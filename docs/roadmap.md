@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-29 · **Resume at:** Step 5D — start the test container and run the first test load.
+**Last updated:** 2026-11-29 · **Resume at:** Step 6 — persons, face tagging (plan it first).
 
 ## Steps
 
@@ -10,7 +10,7 @@
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
-| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, 5A + 5B + 5C done; 5D (test load) next |
+| 5 | `scan_photos.py`, test container, test load + checks | ✅ Done (2026-11-29) |
 | 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
@@ -98,7 +98,16 @@ CSV columns (must match `load.cypher`):
   ([ADR 0007](adr/0007-file-path-root-set-at-run-time.md)).
 - Load `StorageLocation.source_ref` ([ADR 0010](adr/0010-storage-location-source-ref.md)).
 
-### D. Test run and checks ← next
+### D. Test run and checks ✅ (2026-11-29)
+
+All checks passed, after the first load and again after a second load (no duplicates: MERGE is
+safe to re-run). Checks are in [`neo4j_scripts/check_test_load.cypher`](../neo4j_scripts/check_test_load.cypher)
+(commented for learning Cypher). Results: File 8, Photo 7, StorageLocation 1; FILE_OF 8, STORED_ON 8;
+aggregates 8 / 7 / 100.0 / 100.0; 1 duplicate Photo; 0 empty strings; nulls 1 date / 2 GPS;
+S/W negative; all `last_scan_id` = manifest scan_id; size INTEGER, created ZONED DATETIME.
+Fixture dates without offset are stored as UTC (expected).
+
+Steps as planned:
 1. Scan `tests/fixtures` → `data/test/` ✅ (done in 5A), then `--verify`.
 2. `docker compose --profile test up -d`.
 3. Load: `docker exec photo_project_graph_test cypher-shell -f /scripts/load.cypher --param "file_path_root => 'file:///test/'"`;

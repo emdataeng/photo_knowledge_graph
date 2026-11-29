@@ -40,7 +40,8 @@ photo_project/
 ├── compose.yaml          ← Neo4j container(s)
 ├── requirements.txt      ← Python dependencies (Pillow)
 ├── neo4j_scripts/
-│   └── load.cypher       ← model + load script (source of truth)
+│   ├── load.cypher       ← model + load script (source of truth)
+│   └── check_test_load.cypher ← read-only checks after a test load
 ├── tests/
 │   ├── make_fixtures.py  ← generates the synthetic test images
 │   └── fixtures/         ← synthetic JPGs, expected.json, README (test cases)
@@ -144,7 +145,15 @@ the load only adds, so loading after each scan builds up the full graph):
   ```powershell
   docker compose --profile test up -d     # test browser: http://localhost:7475
   ```
-  Test data never touches the real database.
+  Test data never touches the real database. Load and check the test data
+  (the password is taken from the container's `NEO4J_AUTH` and never printed):
+  ```powershell
+  $auth = 'export NEO4J_USERNAME="${NEO4J_AUTH%%/*}" NEO4J_PASSWORD="${NEO4J_AUTH#*/}"'
+  docker exec photo_project_graph_test sh -c "$auth; cypher-shell -f /scripts/load.cypher --param `"file_path_root => 'file:///test/'`""
+  docker exec photo_project_graph_test sh -c "$auth; cypher-shell --format plain -f /scripts/check_test_load.cypher"
+  ```
+  [`check_test_load.cypher`](neo4j_scripts/check_test_load.cypher) is read-only and lists the
+  expected value of each check, with comments explaining the Cypher.
 
 ## License
 
