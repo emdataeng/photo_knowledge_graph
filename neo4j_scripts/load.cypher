@@ -1,26 +1,30 @@
-:param {
-  // Define the file path root and the individual file names required for loading.
-  // https://neo4j.com/docs/operations-manual/current/configuration/file-locations/
-  file_path_root: 'file:///', // Change this to the folder your script can access the files at.
-  file_0: 'files.csv',
-  file_1: 'persons.csv',
-  file_2: 'photos.csv',
-  file_3: 'storage_locations.csv',
-  file_4: 'events.csv',
-  file_5: 'faces.csv',
-  file_6: 'alerts.csv',
-  file_7: 'suggestions.csv',
-  file_8: 'detected_in.csv',
-  file_9: 'of_person.csv',
-  file_10: 'shared_with.csv',
-  file_11: 'part_of.csv',
-  file_12: 'file_of.csv',
-  file_13: 'stored_on.csv',
-  file_14: 'capacity_alert.csv',
-  file_15: 'triggered_by.csv',
-  file_16: 'suggestion_for.csv',
-  file_17: 'referenced_in.csv'
-};
+// Parameters
+// ----------
+// file_path_root is NOT set here. Pass it when running the script (ADR 0007):
+//   cypher-shell: --param "file_path_root => 'file:///test/'"   (or 'file:///real/')
+//   Neo4j Browser: run  :param file_path_root => 'file:///test/'  first.
+// One ':param name => value' line per parameter: this form only sets that one parameter,
+// so it cannot wipe a file_path_root set beforehand.
+// https://neo4j.com/docs/operations-manual/current/cypher-shell/
+// https://neo4j.com/docs/operations-manual/current/configuration/file-locations/
+:param file_0 => 'files.csv';
+:param file_1 => 'persons.csv';
+:param file_2 => 'photos.csv';
+:param file_3 => 'storage_locations.csv';
+:param file_4 => 'events.csv';
+:param file_5 => 'faces.csv';
+:param file_6 => 'alerts.csv';
+:param file_7 => 'suggestions.csv';
+:param file_8 => 'detected_in.csv';
+:param file_9 => 'of_person.csv';
+:param file_10 => 'shared_with.csv';
+:param file_11 => 'part_of.csv';
+:param file_12 => 'file_of.csv';
+:param file_13 => 'stored_on.csv';
+:param file_14 => 'capacity_alert.csv';
+:param file_15 => 'triggered_by.csv';
+:param file_16 => 'suggestion_for.csv';
+:param file_17 => 'referenced_in.csv';
 
 // CONSTRAINT creation
 // -------------------
@@ -64,9 +68,7 @@ CREATE INDEX `file_name_idx` IF NOT EXISTS
 FOR (n: `File`)
 ON (n.`file_name`);
 
-:param {
-  idsToSkip: []
-};
+:param idsToSkip => [];
 
 // NODE load
 // ---------
@@ -127,6 +129,7 @@ CALL {
   SET n.`storage_id` = row.`storage_id`
   SET n.`name` = row.`storage_location_name`
   SET n.`type` = row.`storage_location_type`
+  SET n.`source_ref` = row.`source_ref` // ADR 0010: safety check on the location name
   // Aggregates (file_count, photo_count, photo_percentage, file_percentage, last_updated)
   // are NOT loaded from CSV; they are recomputed in the AGGREGATE block at the end.
 } IN TRANSACTIONS OF 10000 ROWS;

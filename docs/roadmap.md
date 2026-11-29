@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-29 · **Resume at:** Step 5C — `load.cypher` (`file_path_root`, `:param` lines, `source_ref`).
+**Last updated:** 2026-11-29 · **Resume at:** Step 5A — `scan_photos.py`.
 
 ## Steps
 
@@ -10,7 +10,7 @@
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
-| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done, 5B done |
+| 5 | `scan_photos.py`, test container, test load + checks | 🔄 In progress: decisions made, rename done, 5B + 5C done |
 | 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
@@ -28,7 +28,7 @@
 
 Order: B → C → A → D (containers and script first, so the scanner can be tested as soon as it exists).
 
-### A. `scan_photos.py` (project root)
+### A. `scan_photos.py` (project root) ← next
 
 ```powershell
 .venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" --source-ref "test:fixtures" [--location-type "local disk"]
@@ -86,7 +86,7 @@ CSV columns (must match `load.cypher`):
 - **User to do:** remove the old container `photo_project_graph` (Docker Desktop, or
   `docker rm photo_project_graph`).
 
-### C. `load.cypher` ← next
+### C. `load.cypher` ✅ (2026-11-29)
 - Remove `file_path_root`; turn both `:param { ... }` maps into `:param name => value` lines
   ([ADR 0007](adr/0007-file-path-root-set-at-run-time.md)).
 - Load `StorageLocation.source_ref` ([ADR 0010](adr/0010-storage-location-source-ref.md)).
