@@ -21,3 +21,4 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 | [0011](0011-file-path-relative-to-location.md) | `File.path` is relative to the scanned folder | Accepted |
 | [0012](0012-scan-id-manifest-and-verify.md) | Every scan has a `scan_id`; manifest, verify and registry | Accepted |
 | [0013](0013-read-heic-with-pillow-heif.md) | Read HEIC/HEIF files with the pillow-heif plugin | Accepted |
+| [0014](0014-tag-persons-in-a-local-window.md) | Tag persons in a local window; tags keyed by `photo_id` | Accepted |

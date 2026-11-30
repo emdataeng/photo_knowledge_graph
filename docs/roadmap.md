@@ -139,5 +139,13 @@ Steps as planned:
 - Unit tests (pytest) for the scanner, using `tests/fixtures/expected.json` as the reference.
 - `.gitattributes` to fix line endings (`* text=auto`, `*.jpg binary`).
 - Update `CALL { WITH row ... }` to the newer `CALL (row) { ... }` syntax (removes deprecation warnings).
-- Perceptual hashing to link re-saved copies of the same picture.
+- **Perceptual hashing** to recognise re-saved copies of the same picture (e.g. `city_2021.jpg` and
+  `city_2021_resaved.jpg`: same picture, different bytes, so two Photos today). Each image gets a
+  fingerprint of what it looks like (e.g. https://github.com/JohannesBuchner/imagehash). To decide:
+  - Merge such copies into one Photo, or keep two Photos and link them
+    (e.g. `(:Photo)-[:SIMILAR_TO]->(:Photo)`)?
+  - **Conflicting tags:** the two Photos may already have different persons tagged (a typo, a
+    forgotten person, or a crop that really cuts someone out). Merging must not silently lose or mix
+    tags: show the conflict and let the user decide.
+  - Tagging window (`tools/tag_photos.py`): mark rows that look alike, so they can be tagged together.
 - Choose a license before publishing the repository.
