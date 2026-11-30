@@ -52,6 +52,7 @@ photo_project/
 ├── neo4j_db_test/        ← test database files (never committed, can be wiped)
 ├── docs/
 │   ├── roadmap.md        ← status and next steps
+│   ├── browser-queries.md ← Cypher queries to explore the graph in Neo4j Browser
 │   └── adr/              ← architecture decision records
 ├── .env                  ← NEO4J_AUTH, PHOTO_ROOT (never committed)
 └── CLAUDE.md             ← working rules for the AI assistant
@@ -127,6 +128,12 @@ the load only adds, so loading after each scan builds up the full graph):
    run with cypher-shell inside the container: [ADR 0009](docs/adr/0009-scripts-folder-mounted-load-cypher.md)).
 4. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
    `STORED_ON.last_scan_id` records which scan last saw each File.
+
+## Exploring the graph
+
+Open Neo4j Browser (real: http://localhost:7474, test: http://localhost:7475) and run the read-only
+queries in [docs/browser-queries.md](docs/browser-queries.md): overview, storage locations,
+duplicates, Photos by date and place, and (after Step 6) people and faces.
 
 ## Testing
 
