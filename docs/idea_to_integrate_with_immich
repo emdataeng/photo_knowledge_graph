@@ -1,0 +1,19 @@
+This is the plan as it stands across the project research doc and this chat. Nothing about Immich is built yet; phase 1 runs without it.
+
+## Decided in September
+- **Immich would be the engine:** the Immich server running in Docker, with its Postgres database and its own ML for faces, CLIP search and reverse geocoding.
+- **Photos stay where they are.** Each source is registered as an Immich External Library, which indexes files in place. Source: https://docs.immich.app/features/libraries/
+- **Your knowledge layer stays separate from Immich's database.** People, family relationships and the duplicate-review log never go into Immich's tables, so an Immich upgrade can't break them. That store was SQLite at the time; it's now Neo4j.
+- **Faces:** use Immich's own face clustering, and name the people in Immich's interface. Source: https://docs.immich.app/features/facial-recognition/
+- **Agent layer:** a local LLM, connected to Immich through community MCP servers (for example https://github.com/barryw/ImmichMCP) and to your own scripts the same way.
+
+## Decided in November
+- **Phase 1 runs without Immich:** your own `scan_photos.py`, faces tagged by hand, CSVs, then `load.cypher`. That way you prove the graph first. You never explicitly answered my question about this; we proceeded on that basis.
+- **Later, add `export_from_immich.py`.** It reads from Immich and writes the **same CSVs**, so `load.cypher` doesn't change.
+- **Face processing stays local** (Immich or DeepFace on your laptop), never in the cloud.
+
+## Open questions about Immich, to test once it's running
+- Does its duplicate detection work across External Libraries?
+- What happens to assets when a drive is unplugged?
+- Does it store a checksum for External Library files? If it does, the export could reuse it instead of re-hashing.
+

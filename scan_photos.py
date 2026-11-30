@@ -48,7 +48,7 @@ SCAN_CSVS = {
 
 # Hand-made CSVs: created header-only if missing, never overwritten.
 HAND_MADE_CSVS = {
-    "persons.csv": ["person_id", "first_name", "last_name", "birth_date"],
+    "persons.csv": ["person_id", "fullname", "first_name", "last_name", "birth_date"],  # ADR 0015
     "faces.csv": ["face_id", "accessories", "age_in_photo", "person_of_interest"],
     "detected_in.csv": ["face_id", "photo_id", "identified_by_model"],
     "of_person.csv": ["face_id", "person_id", "matching_date"],

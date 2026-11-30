@@ -132,11 +132,13 @@ the load only adds, so loading after each scan builds up the full graph):
 
 ## Tagging persons
 
-`tools/tag_photos.py` opens a local window: one row per unique photo, the photo on the right,
-and a field to type who is in it. It saves `face_tags.csv` in the `--out` folder:
+`tools/tag_photos.py` opens a local window with two tabs. **Photos:** one row per unique photo, the
+photo on the right, and a field to type who is in it. **Persons:** every tagged name becomes a person
+(`p0001`, …) whose first/last name and birth date you fill in. Save writes `face_tags.csv` and
+`persons.csv` in the `--out` folder:
 
 ```powershell
-.venv\Scripts\python tools\tag_photos.py --source <folder with photos> --out <folder for face_tags.csv>
+.venv\Scripts\python tools\tag_photos.py --source <folder with photos> --out <folder for face_tags.csv and persons.csv>
 ```
 
 `face_tags.csv` is the form you fill in (one line per photo, names). A conversion script (Step 6,

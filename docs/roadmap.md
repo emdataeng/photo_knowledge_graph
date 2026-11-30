@@ -71,7 +71,7 @@ CSV columns (must match `load.cypher`):
 | storage_locations.csv | storage_id, storage_location_name, storage_location_type, source_ref, scan_id |
 | file_of.csv | file_id, photo_id, scan_id |
 | stored_on.csv | file_id, storage_id, last_date_verified, scan_id |
-| persons.csv | person_id, first_name, last_name, birth_date |
+| persons.csv | person_id, fullname, first_name, last_name, birth_date (fullname added in Step 6, ADR 0015) |
 | faces.csv | face_id, accessories, age_in_photo, person_of_interest |
 | detected_in.csv | face_id, photo_id, identified_by_model |
 | of_person.csv | face_id, person_id, matching_date |

@@ -1,7 +1,12 @@
-# tag_photos.py — tag the persons in each photo
+# tag_photos.py — tag the persons in each photo, and enter their details
 
-A small local window to record **who appears in each photo**. You see the photo, you type the names.
-Decision and reasons: [ADR 0014](../docs/adr/0014-tag-persons-in-a-local-window.md).
+A small local window with two tabs:
+- **Photos:** record **who appears in each photo**. You see the photo, you type the names.
+- **Persons:** one row per person found in the tags; enter first/last name and birth date.
+
+One **Save** writes both `face_tags.csv` and `persons.csv`.
+Decisions and reasons: [ADR 0014](../docs/adr/0014-tag-persons-in-a-local-window.md) (tagging),
+[ADR 0015](../docs/adr/0015-persons-and-faces-from-manual-tags.md) (persons and faces).
 
 ## Run
 
@@ -14,7 +19,7 @@ From the project root:
 | Argument | Required | Meaning |
 |---|---|---|
 | `--source` | yes | Folder with the photos. Searched recursively (subfolders too). |
-| `--out` | yes | Folder where `face_tags.csv` is read from and saved to. |
+| `--out` | yes | Folder where `face_tags.csv` and `persons.csv` are read from and saved to. |
 
 Examples:
 
@@ -28,10 +33,11 @@ Examples:
 
 Both arguments are required on purpose: the tool never opens a photo folder by default.
 
-## The window
+## Photos tab
 
 ```
 Source: D:\Code\photo_project\tests\fixtures          ← full source path, always visible
+[ Photos ] [ Persons ]
 ┌───────────────────────┬────────────────────────┬─────────────────────────────┐
 │ Photo                 │ Persons                │                             │
 │ beach_2019.jpg (2)    │ Dady finger; Momy ...  │      [ selected photo ]     │
@@ -40,7 +46,7 @@ Source: D:\Code\photo_project\tests\fixtures          ← full source path, alwa
 ├───────────────────────┴────────────────────────┤  full path(s) of the photo  │
 │ Persons (separate with ;): [              ] Save│                             │
 └────────────────────────────────────────────────┴─────────────────────────────┘
- 8 photos, 7 tagged | data\test\face_tags.csv | saved          ← status line
+ 8 photos, 7 tagged | 10 persons, 9 without birth date | data\test | saved   ← status line
 ```
 
 - **One row per unique photo.** Two files with exactly the same content (bytes) are one photo:
@@ -50,11 +56,46 @@ Source: D:\Code\photo_project\tests\fixtures          ← full source path, alwa
 - **Click a row:** the photo appears on the right, with the full path of every copy below it.
 - **Type the names** in the field below the table, separated by `;`, e.g. `Ana Test; Bruno Test`.
   **Enter** applies them and moves to the next row. Clicking another row also keeps what you typed.
-- **Save** (button or **Ctrl+S**) writes `face_tags.csv`. Closing with unsaved changes asks first.
+- **Save** (button or **Ctrl+S**, on either tab) writes `face_tags.csv` and `persons.csv`.
+  Closing with unsaved changes asks first.
 
 Name rule: spaces at the start and end are removed, and several spaces in a row become one
 (`"  Ana   Test "` → `"Ana Test"`). The same name twice in one photo, ignoring upper/lower case,
 is kept once. Names are saved as you typed them.
+
+## Persons tab
+
+```
+[ Photos ] [ Persons ]
+┌──────┬────────────────┬────────────┬───────────┬────────────┬────────┐
+│ ID   │ Full name      │ First name │ Last name │ Birth date │ Photos │
+│ p0001│ Dady finger    │ Dady       │ finger    │ 1960-05-01 │ 2      │
+│ p0004│ Brother finger │ Brother    │ finger    │            │ 3      │
+│ p0006│ Grandpa Finger │ Grandpa    │ Finger    │            │ 0 ⚠    │ ← no longer in any tag
+├──────┴────────────────┴────────────┴───────────┴────────────┴────────┤
+│ Full name [      ] First name [    ] Last name [    ] Birth date [    ]│
+│ [Apply]  [Delete person]  [Save]                                       │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Persons appear automatically.** Every name typed in the Photos tab gets a person as soon as it
+  is applied; no separate step. Names that differ only in upper/lower case are **one person**
+  (`brother finger` = `Brother finger`); the spelling seen first is the full name.
+- **`person_id`** = `p0001`, `p0002`, … in the order names are first seen. An ID never changes and is
+  never reused, even when the name is edited.
+- **Photos** column: in how many photos the person is tagged, counting all of `face_tags.csv`
+  (also photos tagged from other folders).
+- **Edit:** click a row, change the fields, press **Enter** or **Apply**.
+  - *First name* / *Last name* start as the first word / the rest of the full name. Correct them
+    when that split is wrong (e.g. "Maria del Carmen López").
+  - *Birth date*: `YYYY-MM-DD` (e.g. `1985-03-02`) or empty if unknown. A wrong format, a date that
+    does not exist (`1985-02-30`) or a future date is refused with a message.
+  - *Full name*: renaming a person **renames them in every tag**, in all photos, so a typo is fixed
+    in one place. If first/last name were still the automatic split, they follow the new name; if
+    you corrected them by hand, they are kept. A rename to a name another person already has
+    (ignoring case) is refused: merging two persons is not supported yet.
+- **Delete person:** only possible when the person is in no tag (`0 ⚠`), e.g. after fixing a name
+  in the Photos tab. Never automatic, because the birth date may be the only copy.
 
 ## What it writes: `face_tags.csv`
 
@@ -76,6 +117,27 @@ photo_id,file_name,person_names
 - The tag belongs to the photo's **content**, not to a file: it applies to every copy, in every
   folder, and stays valid if a file is moved or renamed.
 - The scanner (`scan_photos.py`) never touches this file.
+
+## What it writes: `persons.csv`
+
+```csv
+person_id,fullname,first_name,last_name,birth_date
+p0001,Dady finger,Dady,finger,1960-05-01
+p0002,Momy finger,Momy,finger,
+```
+
+| Column | Meaning |
+|---|---|
+| `person_id` | `p` + 4 digits, assigned once, never changed or reused. |
+| `fullname` | The name as tagged: the link between `face_tags.csv` and this file (ignoring case). |
+| `first_name`, `last_name` | Pre-filled from `fullname`, editable. |
+| `birth_date` | `YYYY-MM-DD`, or empty when unknown. |
+
+- The scanner only creates this file empty (header only) when it is missing, and never overwrites it.
+  An empty file from an older scan (without the `fullname` column) is accepted and rewritten with
+  the new columns on Save.
+- On start the file is checked: repeated or malformed `person_id`, repeated `fullname` or a wrong
+  date stops the tool with the line number.
 
 ## How the tags reach the graph: the form and the filing system
 
@@ -111,12 +173,14 @@ Why two kinds of files instead of one:
 - Shaped for Neo4j, you would type 3 lines with IDs just for the beach photo: slow and error-prone.
 - Shaped for you, Neo4j would have to unpack it itself, and would silently skip mistakes.
 
-**You only edit `face_tags.csv`** (through this window). The other three are generated; never edit them.
+**You only edit `face_tags.csv` and `persons.csv`** (through this window). The other three are
+generated; never edit them.
 
 ## Privacy
 
 Everything runs on your computer. The terminal shows counts only, never paths or names.
-Real tags (`data/real/face_tags.csv`) are never committed and never shared with an AI assistant.
+Real tags and persons (`data/real/face_tags.csv`, `data/real/persons.csv`) are never committed and
+never shared with an AI assistant.
 
 ## Limits (for now)
 
@@ -125,5 +189,8 @@ Real tags (`data/real/face_tags.csv`) are never committed and never shared with 
 - Removing a name here removes it from `face_tags.csv`, but faces already loaded stay in the graph
   (the load only adds).
 - No autocomplete of known persons yet.
+- Two persons cannot be merged (e.g. a typo that became its own person while the right one already
+  exists): fix the name in the Photos tab instead, then delete the unused person.
+- The Persons tab needs `--source` too (the tool always starts from a photo folder).
 - Look-alike photos (re-saved copies) are not marked; see "Perceptual hashing" in
   [docs/roadmap.md](../docs/roadmap.md).
