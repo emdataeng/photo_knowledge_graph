@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-30 · **Resume at:** Step 6 — persons, face tagging (plan it first).
+**Last updated:** 2026-11-30 · **Resume at:** Step 6C — `tools/build_faces.py` (proposal below, waiting for OK).
 
 ## Steps
 
@@ -11,7 +11,7 @@
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
 | 5 | `scan_photos.py`, test container, test load + checks | ✅ Done (2026-11-29) |
-| 6 | `persons.csv`, face-tagging template, tags → faces/detected_in/of_person script | ⬜ To do |
+| 6 | Tagging window, `persons.csv`, tags → faces/detected_in/of_person script, load changes | 🔶 In progress |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
 ## Decisions made for Step 5 (2026-11-29)
@@ -126,6 +126,26 @@ Steps as planned:
 5. Verify that empty CSV cells arrive as `null`, not `''` (`datetime('')` would fail).
 6. Verify that the `:param name => value` lines work under cypher-shell.
 7. Check `STORED_ON.last_scan_id` = the scan_id in `scan_manifest.json`.
+
+## Step 6 plan
+
+Decisions: [ADR 0014](adr/0014-tag-persons-in-a-local-window.md) (tagging window),
+[ADR 0015](adr/0015-persons-and-faces-from-manual-tags.md) (persons, faces, `fullname`, `face_id`,
+`age_in_photo` computed, `birth_date` as `date()`). Face node kept: automatic detection will come
+via Immich ([plan](idea_to_integrate_with_immich)).
+
+- **A. Tagging window** `tools/tag_photos.py`, Photos tab → `face_tags.csv` ✅ (2026-11-30, `c69defc`)
+- **B. Persons tab** → `persons.csv` (`person_id,fullname,first_name,last_name,birth_date`) ✅ (2026-11-30, `4bbef81`).
+  Test data: `data/test/face_tags.csv` (7 photos tagged), `data/test/persons.csv` (10 persons, all with birth dates).
+- **C. `tools/build_faces.py`** + `tools/build_faces.md` ⬜ — proposal, waiting for OK:
+  `.venv\Scripts\python tools\build_faces.py --out data\test`; reads `face_tags.csv` + `persons.csv`
+  (names matched ignoring case), rewrites `faces.csv` (`face_id,accessories,person_of_interest`),
+  `detected_in.csv` (`identified_by_model` = `manual`), `of_person.csv` (`matching_date` = run date);
+  `face_id` = SHA-256 of `photo_id/person_id`; unknown name → stop, write nothing, line number only;
+  counts only in the terminal; scanner's `faces.csv` template updated.
+- **D. `load.cypher`** ⬜: Person `fullname`; `birth_date` with `date()`; drop `age_in_photo` from the
+  Face load; AGGREGATE: `age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.
+- **E. Test load + checks** ⬜ in `neo4j-test`; new checks in `check_test_load.cypher`; README.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
