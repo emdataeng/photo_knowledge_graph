@@ -63,4 +63,11 @@ For testing: scan `tests/fixtures/` → `data/test/` with `--location-name "fixt
 verify, load with `file_path_root = 'file:///test/'`. Re-scans change the committed test CSVs
 (new scan_id/times); only commit them when the scanner changed, otherwise `git restore data/test`.
 Test loads go into the test container only (service `neo4j-test`, container `photo_project_graph_test`,
-`docker compose --profile test up -d`, browser on port 7475), never into `neo4j-real`.
+browser on port 7475), never into `neo4j-real`.
+- Start: `docker compose --profile test up -d neo4j-test` · Stop: `docker compose --profile test down neo4j-test`.
+- Real database: `docker compose up -d neo4j-real` · `docker compose down neo4j-real`.
+- Always name the service in Compose commands: `--profile test` without a service name also starts/stops `neo4j-real`.
+
+## Documentation rule
+Be explicit in all documentation: give the exact, complete command (service names, flags, paths),
+never a shorter form that relies on defaults or happens to do more than intended.

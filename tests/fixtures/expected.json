@@ -2,8 +2,8 @@
   "generated_by": "tests/make_fixtures.py",
   "note": "sha256/size_bytes describe the committed images; regenerating with another Pillow version may change them.",
   "expected_counts": {
-    "files": 8,
-    "photos": 7
+    "files": 9,
+    "photos": 8
   },
   "files": [
     {
@@ -59,6 +59,17 @@
       "datetime_taken": "2023-08-10T14:00:00",
       "latitude": -34.603611,
       "longitude": -58.381667,
+      "same_photo_as": null
+    },
+    {
+      "path": "phone_2024.heic",
+      "file_name": "phone_2024.heic",
+      "case": "HEIC (iPhone format): EXIF date + GPS read via pillow-heif",
+      "size_bytes": 17945,
+      "sha256": "343f8740bc2262351d08a1cca1b9ebc7aeedb3e24cbd3ebf468e9a674b97afc5",
+      "datetime_taken": "2024-04-05T16:20:00",
+      "latitude": 51.500556,
+      "longitude": -0.127778,
       "same_photo_as": null
     },
     {

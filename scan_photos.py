@@ -27,6 +27,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import ExifTags, Image
+from pillow_heif import register_heif_opener
+
+# Pillow can't open HEIC/HEIF (the iPhone photo format) by itself. This plugin adds that,
+# so EXIF date and GPS are read from HEIC files too instead of being left empty.
+register_heif_opener()
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".heif"}
 CHUNK_SIZE = 1024 * 1024  # 1 MB

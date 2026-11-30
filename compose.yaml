@@ -1,5 +1,5 @@
 services:
-  # Real photo graph. Starts with: docker compose up -d
+  # Real photo graph. Start: docker compose up -d neo4j-real   Stop: docker compose down neo4j-real
   neo4j-real:
     image: neo4j:2026.10.2
     container_name: photo_project_graph_real
@@ -13,7 +13,9 @@ services:
     env_file:
       - .env
 
-  # Test graph (ADR 0005). Starts only with: docker compose --profile test up -d
+  # Test graph (ADR 0005). Start: docker compose --profile test up -d neo4j-test
+  #                         Stop:  docker compose --profile test down neo4j-test
+  # Always name the service: without it, --profile test also starts/stops neo4j-real.
   # Sees only data/test, so real CSVs are unreachable from here.
   neo4j-test:
     image: neo4j:2026.10.2

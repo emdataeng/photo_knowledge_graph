@@ -72,9 +72,10 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
    Optional: `.venv\Scripts\Activate.ps1` so that `python` means the venv's Python.
 3. **Start Neo4j:**
    ```powershell
-   docker compose up -d
+   docker compose up -d neo4j-real      # start the real database
+   docker compose down neo4j-real       # stop and remove its container (data stays in neo4j_db/)
    ```
-   This starts only the real database (service `neo4j-real`). Browser: http://localhost:7474. The image version is pinned
+   Browser: http://localhost:7474. The image version is pinned
    ([ADR 0008](docs/adr/0008-pin-neo4j-image-version.md)).
 
 ## How the scanner works
@@ -101,14 +102,15 @@ For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`, any case):
 | `scan_id` | one per run, in every row of the scan-owned CSVs ([ADR 0012](docs/adr/0012-scan-id-manifest-and-verify.md)) |
 
 Rules:
-- Each Photo is written once to `photos.csv`, however many copies exist.
+- Each Photo is written once to `photos.csv`, however many copies might exist.
 - Scan-owned CSVs (files, photos, storage_locations, file_of, stored_on) are rewritten on every scan.
   All other CSVs (persons, faces, events, ...) are created empty if missing and **never overwritten**,
   so hand-entered data survives re-scans.
 - Files are written to `<out>/.tmp/` first and moved into place at the end; `scan_manifest.json`
   (scan_id, row counts, checksums) is written last. `--verify` checks the CSVs against it.
 - `locations_registry.csv` remembers every location scanned into that folder, for the `source_ref` check.
-- Unreadable images (e.g. HEIC without a plugin) still get File and Photo rows, with empty EXIF fields.
+- HEIC/HEIF files are read via the `pillow-heif` plugin ([ADR 0013](docs/adr/0013-read-heic-with-pillow-heif.md)).
+- Unreadable images (e.g. a corrupt or unsupported file) still get File and Photo rows, with empty EXIF fields.
 - The terminal shows counts only; details go to `<out>/scan_errors.log` (relative paths only).
 - Aggregates (counts, percentages) are not in the CSVs; the load script recomputes them
   ([ADR 0002](docs/adr/0002-cypher-schema-is-source-of-truth.md)).
@@ -128,8 +130,8 @@ the load only adds, so loading after each scan builds up the full graph):
 
 ## Testing
 
-- **Synthetic fixtures:** `tests/fixtures/` holds 8 generated JPGs covering normal EXIF, missing GPS,
-  south/west GPS, no EXIF, a re-saved copy and an exact duplicate. The cases and expected values are
+- **Synthetic fixtures:** `tests/fixtures/` holds 9 generated images (8 JPGs, 1 HEIC) covering normal
+  EXIF, missing GPS, south/west GPS, HEIC, no EXIF, a re-saved copy and an exact duplicate. The cases and expected values are
   in [tests/fixtures/README.md](tests/fixtures/README.md) and `expected.json`. Regenerate with
   `.venv\Scripts\python tests\make_fixtures.py`.
 - **Test scan:** `data/test/` holds the committed CSVs from scanning the fixtures:
@@ -141,10 +143,14 @@ the load only adds, so loading after each scan builds up the full graph):
   Only re-scan and commit `data/test/` when the scanner changed; otherwise `git restore data/test`
   ([ADR 0012](docs/adr/0012-scan-id-manifest-and-verify.md)).
 - **Separate test database** ([ADR 0005](docs/adr/0005-separate-test-database.md)):
-  a second service, `neo4j-test`, that only starts with a Compose profile and only sees `data/test/`:
+  a second service, `neo4j-test`, in the Compose profile `test`, that only sees `data/test/`:
   ```powershell
-  docker compose --profile test up -d     # test browser: http://localhost:7475
+  docker compose --profile test up -d neo4j-test     # start the test database; browser: http://localhost:7475
+  docker compose --profile test down neo4j-test      # stop and remove its container (data stays in neo4j_db_test/)
   ```
+  Always name the service: `docker compose --profile test up -d` without it starts **both**
+  `neo4j-test` and `neo4j-real`, and `docker compose --profile test down` without it stops both
+  (services without a profile are always enabled: [Compose profiles](https://docs.docker.com/compose/how-tos/profiles/)).
   Test data never touches the real database. Load and check the test data
   (the password is taken from the container's `NEO4J_AUTH` and never printed):
   ```powershell

@@ -17,6 +17,9 @@ from pathlib import Path
 
 from PIL import ExifTags, Image, ImageDraw, ImageFont
 from PIL.TiffImagePlugin import IFDRational
+from pillow_heif import register_heif_opener
+
+register_heif_opener()  # lets Pillow write and read the .heic fixture (ADR 0013)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -58,6 +61,13 @@ ORIGINALS = [
         "colors": ((250, 230, 150), (200, 90, 50)),
         "taken": "2023:08:10 14:00:00",
         "gps": ((34, 36, 13.00), "S", (58, 22, 54.00), "W"),  # Buenos Aires
+    },
+    {
+        "path": "phone_2024.heic",
+        "case": "HEIC (iPhone format): EXIF date + GPS read via pillow-heif",
+        "colors": ((170, 220, 250), (30, 70, 110)),
+        "taken": "2024:04:05 16:20:00",
+        "gps": ((51, 30, 2.00), "N", (0, 7, 40.00), "W"),  # London
     },
     {
         "path": "no_exif.jpg",
@@ -164,7 +174,9 @@ def main():
     for c in ORIGINALS:
         out = FIXTURES / c["path"]
         img = draw_picture(Path(c["path"]).stem, *c["colors"])
-        if c["taken"] or c["gps"]:
+        if out.suffix == ".heic":
+            img.save(out, "HEIF", quality=90, exif=build_exif(c["taken"], c["gps"]).tobytes())
+        elif c["taken"] or c["gps"]:
             img.save(out, "JPEG", quality=90, exif=build_exif(c["taken"], c["gps"]))
         else:
             img.save(out, "JPEG", quality=90)  # no exif= -> file has no EXIF block

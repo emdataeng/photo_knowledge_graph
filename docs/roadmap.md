@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-29 · **Resume at:** Step 6 — persons, face tagging (plan it first).
+**Last updated:** 2026-11-30 · **Resume at:** Step 6 — persons, face tagging (plan it first).
 
 ## Steps
 
@@ -51,7 +51,8 @@ Test scan of `tests/fixtures`: 8 files, 7 photos, 0 errors; `--verify` OK; all v
   - `datetime_taken` = `DateTimeOriginal`, else `DateTimeDigitized`, else empty; ISO 8601;
     `OffsetTimeOriginal` appended when present (otherwise Neo4j treats the time as UTC).
   - GPS → decimal degrees, negative for S/W.
-  - Unreadable files (e.g. HEIC without a plugin) still get File + Photo rows, with empty EXIF fields.
+  - HEIC/HEIF read via the `pillow-heif` plugin ([ADR 0013](adr/0013-read-heic-with-pillow-heif.md)).
+  - Unreadable files (e.g. corrupt or unsupported) still get File + Photo rows, with empty EXIF fields.
 - `File.date_time_created` = file system creation time (ISO 8601 with local offset).
   `STORED_ON.last_date_verified` = scan time.
 - `photos.csv` contains each `photo_id` once.
@@ -107,9 +108,17 @@ aggregates 8 / 7 / 100.0 / 100.0; 1 duplicate Photo; 0 empty strings; nulls 1 da
 S/W negative; all `last_scan_id` = manifest scan_id; size INTEGER, created ZONED DATETIME.
 Fixture dates without offset are stored as UTC (expected).
 
+**HEIC follow-up (2026-11-30):** HEIC fixture `phone_2024.heic` added, read via `pillow-heif`
+([ADR 0013](adr/0013-read-heic-with-pillow-heif.md)). Re-scan (scan_id `20261130T134902Z-0d23`):
+9 files, 8 photos, `--verify` OK. Re-load into `neo4j-test`: all checks passed with the new expected
+values (File 9, Photo 8, FILE_OF 9, STORED_ON 9, aggregates 9 / 8 / 100.0 / 100.0, all 9 `last_scan_id`
+= manifest scan_id); the HEIC Photo has its EXIF date and GPS as in `expected.json`.
+Docs now name the Compose service in every command (`docker compose --profile test up -d neo4j-test`):
+without it, `--profile test` also starts/stops `neo4j-real`.
+
 Steps as planned:
 1. Scan `tests/fixtures` → `data/test/` ✅ (done in 5A), then `--verify`.
-2. `docker compose --profile test up -d`.
+2. `docker compose --profile test up -d neo4j-test`.
 3. Load: `docker exec photo_project_graph_test cypher-shell -f /scripts/load.cypher --param "file_path_root => 'file:///test/'"`;
    password taken from the container's `NEO4J_AUTH`, never printed.
 4. Show node/relationship counts and recomputed aggregates; compare with

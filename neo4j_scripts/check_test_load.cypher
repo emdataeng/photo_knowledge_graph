@@ -3,7 +3,7 @@
 // =====================================================================================
 //
 // Read-only: these queries only read the graph (MATCH ... RETURN), they change nothing.
-// Expected values come from tests/fixtures/expected.json (8 Files, 7 Photos).
+// Expected values come from tests/fixtures/expected.json (9 Files, 8 Photos).
 //
 // Run (inside the test container, password never printed):
 //   docker exec photo_project_graph_test sh -c 'export NEO4J_USERNAME="${NEO4J_AUTH%%/*}" NEO4J_PASSWORD="${NEO4J_AUTH#*/}"; cypher-shell --format plain -f /scripts/check_test_load.cypher'
@@ -27,7 +27,7 @@
 // Finds every node, takes its first label, and counts nodes per label.
 // labels(n) returns the list of labels of n; [0] takes the first one.
 // https://neo4j.com/docs/cypher-manual/current/functions/list/#functions-labels
-// Expected: File 8, Photo 7, StorageLocation 1. No other labels (the hand-made CSVs are empty).
+// Expected: File 9, Photo 8, StorageLocation 1. No other labels (the hand-made CSVs are empty).
 MATCH (n)
 RETURN 'a nodes' AS chk, labels(n)[0] AS label, count(*) AS n
 ORDER BY label;
@@ -37,7 +37,7 @@ ORDER BY label;
 // -------------------------
 // Finds every relationship and counts them per type. type(r) returns the type name.
 // https://neo4j.com/docs/cypher-manual/current/functions/scalar/#functions-type
-// Expected: FILE_OF 8 (every File points to its Photo), STORED_ON 8 (every File to its location).
+// Expected: FILE_OF 9 (every File points to its Photo), STORED_ON 9 (every File to its location).
 MATCH ()-[r]->()
 RETURN 'b rels' AS chk, type(r) AS type, count(*) AS n
 ORDER BY type;
@@ -47,7 +47,7 @@ ORDER BY type;
 // ------------------------------------------------
 // Shows the one location and the values the AGGREGATE block at the end of load.cypher computed
 // (ADR 0002). "IS NOT NULL" gives true/false, so we just check last_updated was set.
-// Expected: fixtures, test:fixtures, file_count 8, photo_count 7, 100.0, 100.0, true.
+// Expected: fixtures, test:fixtures, file_count 9, photo_count 8, 100.0, 100.0, true.
 MATCH (s:StorageLocation)
 RETURN 'c location' AS chk, s.storage_id, s.source_ref, s.file_count, s.photo_count,
        s.photo_percentage, s.file_percentage, s.last_updated IS NOT NULL AS has_last_updated;
@@ -116,7 +116,7 @@ RETURN 'g south/west' AS chk, p.latitude, p.longitude, p.datetime_taken;
 // h) Every STORED_ON has the scan_id of the loaded scan (roadmap 5D.7, ADR 0012)
 // -----------------------------------------------------------------------------
 // Groups the relationships by last_scan_id. Expected: one row, the scan_id from
-// data/test/scan_manifest.json, with n = 8.
+// data/test/scan_manifest.json, with n = 9.
 MATCH ()-[r:STORED_ON]->()
 RETURN 'h scan id' AS chk, r.last_scan_id, count(*) AS n;
 
@@ -126,7 +126,7 @@ RETURN 'h scan id' AS chk, r.last_scan_id, count(*) AS n;
 // CSV values are always text; load.cypher converts them (toInteger, datetime, toFloat).
 // valueType() shows the type actually stored.
 // https://neo4j.com/docs/cypher-manual/current/functions/scalar/#functions-valueType
-// Expected: INTEGER NOT NULL, ZONED DATETIME NOT NULL, n = 8.
+// Expected: INTEGER NOT NULL, ZONED DATETIME NOT NULL, n = 9.
 MATCH (f:File)
 RETURN 'i types' AS chk, valueType(f.size_bytes) AS size_type,
        valueType(f.date_time_created) AS created_type, count(*) AS n;
