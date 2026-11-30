@@ -32,6 +32,7 @@ photo_project/
 ├── neo4j_db/         ← real Neo4j database, mounted to /data (gitignored)
 ├── neo4j_db_test/    ← test Neo4j database (gitignored, can be wiped any time)
 ├── neo4j_scripts/    ← Cypher scripts (load.cypher defines the model), mounted to /scripts:ro
+├── tools/            ← helper programs (e.g. tag_photos.py), each with its own .md
 ├── .env              ← credentials + PHOTO_ROOT (never print values)
 └── compose.yaml
 ```
@@ -71,3 +72,5 @@ browser on port 7475), never into `neo4j-real`.
 ## Documentation rule
 Be explicit in all documentation: give the exact, complete command (service names, flags, paths),
 never a shorter form that relies on defaults or happens to do more than intended.
+Every tool in `tools/` has its own `.md` next to it (`tools/<name>.py` → `tools/<name>.md`) explaining
+what it does, how to run it, what it reads and writes, and its limits.

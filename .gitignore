@@ -14,3 +14,6 @@ data/test/.tmp/
 __pycache__/
 *.pyc
 .venv/
+
+#IDE related
+.vscode/

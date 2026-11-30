@@ -50,6 +50,7 @@ photo_project/
 │   └── real/             ← CSVs from scanning PHOTO_ROOT (never committed)
 ├── neo4j_db/             ← real database files (never committed)
 ├── neo4j_db_test/        ← test database files (never committed, can be wiped)
+├── tools/                ← helper programs, each with its own .md (e.g. tag_photos.py + tag_photos.md)
 ├── docs/
 │   ├── roadmap.md        ← status and next steps
 │   ├── browser-queries.md ← Cypher queries to explore the graph in Neo4j Browser
@@ -128,6 +129,20 @@ the load only adds, so loading after each scan builds up the full graph):
    run with cypher-shell inside the container: [ADR 0009](docs/adr/0009-scripts-folder-mounted-load-cypher.md)).
 4. Loads use `MERGE`, so re-running is safe. The final block recomputes all aggregates.
    `STORED_ON.last_scan_id` records which scan last saw each File.
+
+## Tagging persons
+
+`tools/tag_photos.py` opens a local window: one row per unique photo, the photo on the right,
+and a field to type who is in it. It saves `face_tags.csv` in the `--out` folder:
+
+```powershell
+.venv\Scripts\python tools\tag_photos.py --source <folder with photos> --out <folder for face_tags.csv>
+```
+
+`face_tags.csv` is the form you fill in (one line per photo, names). A conversion script (Step 6,
+not built yet) turns it into the files the graph loads (`faces.csv`, `detected_in.csv`,
+`of_person.csv`: one line per person per photo). Details and why there are two kinds of files:
+[tools/tag_photos.md](tools/tag_photos.md).
 
 ## Exploring the graph
 
