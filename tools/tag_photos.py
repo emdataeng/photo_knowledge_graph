@@ -1,26 +1,26 @@
 """
 Tag the persons in each photo, and enter their details, in a small local window (Tkinter).
+Tags and persons live in the Neo4j graph: the tool reads and writes the graph directly (ADR 0016).
 
 Run (from the project root):
-    .venv\\Scripts\\python tools\\tag_photos.py --source <folder with photos> --out <folder for the CSVs>
-Test example:
-    .venv\\Scripts\\python tools\\tag_photos.py --source tests\\fixtures --out data\\test
+    .venv\\Scripts\\python tools\\tag_photos.py --folder <folder with photos> --db test|real
+Test example (the fixtures are scanned with source_ref "test:fixtures", not a drive serial):
+    .venv\\Scripts\\python tools\\tag_photos.py --folder tests\\fixtures --db test --source-ref test:fixtures
 
-Two tabs, one Save (button or Ctrl+S) that writes both files in --out:
-- Photos tab -> face_tags.csv (photo_id, file_name, person_names). One row per unique photo
-  (SHA-256 = photo_id in the graph); exact duplicates shown as "beach_2019.jpg (2)". Click a row to
-  see the photo; type persons separated by ";" and press Enter. ADR 0014.
-- Persons tab -> persons.csv (person_id, fullname, first_name, last_name, birth_date). Built live
-  from the names in the tags; edit first/last name and birth date; renaming a person renames them
-  in every tag. ADR 0015.
+- The folder must be inside a scanned storage location; the tool finds it via StorageLocation.source_ref
+  (ADR 0010). No hashing here: files are matched to the graph by file_id (ADR 0006), computed with the
+  scanner's own functions. Files not in the graph, or changed since the scan, are shown greyed out.
+- Photos tab: one row per Photo; type persons separated by ";" and press Enter. ADR 0014.
+- Persons tab: every Person in the graph; edit first/last name and birth date. ADR 0015.
+- Step 6E1: reading only. Saving to the graph comes in step 6E2.
 
+The Cypher queries are in neo4j_scripts/tag_photos/ (one query per file, ADR 0016).
 Full documentation: tools/tag_photos.md.
 Privacy: everything runs locally. The terminal shows counts only, never paths or names.
 """
 
 import argparse
-import csv
-import os
+import copy
 import re
 import sys
 import tkinter as tk
@@ -28,19 +28,31 @@ from datetime import date
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from neo4j import GraphDatabase
+from neo4j.exceptions import AuthError, ServiceUnavailable
 from PIL import Image, ImageOps, ImageTk
 
-# Reuse the scanner's file walk and hash, so the photo_id here is exactly the photo_id in the graph.
+# Reuse the scanner's file walk, file_id and source_ref, so the IDs here are exactly the IDs in the graph.
 # Importing scan_photos also registers the HEIC plugin (ADR 0013).
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scan_photos import find_images, sha256_of  # noqa: E402
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+from scan_photos import detect_source_ref, find_images, make_file_id  # noqa: E402
 
-TAGS_FILE = "face_tags.csv"
-TAGS_HEADER = ["photo_id", "file_name", "person_names"]
-PERSONS_FILE = "persons.csv"
-PERSONS_HEADER = ["person_id", "fullname", "first_name", "last_name", "birth_date"]
-OLD_PERSONS_HEADER = ["person_id", "first_name", "last_name", "birth_date"]  # header-only file from older scans
+QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
+QUERY_NAMES = ["read_locations", "read_folder", "read_persons"]
+DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688
+    "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real"},
+    "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test"},
+}
+DATABASE_NAME = "neo4j"  # the default database of Neo4j Community
 NAME_SEPARATOR = ";"
+MANUAL = "manual"
+
+REASON_NO_LOCATION = ("This folder is not inside any scanned storage location. Scan and load it first "
+                      "(scan_photos.py; a Scan button comes in step 6G).")
+REASON_NOT_SCANNED = "Not scanned yet: this file is not in the graph. Scan and load this location first."
+REASON_CHANGED = "Changed since the last scan (file size differs). Scan and load again before tagging."
+REASON_UNREADABLE = "This file cannot be read."
 
 
 # ---------------------------------------------------------------------------
@@ -67,10 +79,6 @@ def parse_names(text):
     return names
 
 
-def format_names(names):
-    return "; ".join(names)
-
-
 def split_fullname(fullname):
     """'Maria del Carmen' -> ('Maria', 'del Carmen'): first word / the rest. Only a pre-fill."""
     first, _, last = fullname.partition(" ")
@@ -92,105 +100,309 @@ def birth_date_problem(text):
     return None
 
 
-# ---------------------------------------------------------------------------
-# Files
-# ---------------------------------------------------------------------------
-def collect_photos(source):
-    """{photo_id: [absolute paths of its copies]} in walk order (sorted by relative path)."""
-    photos = {}
-    paths = find_images(source)
-    for i, path in enumerate(paths, 1):
-        try:
-            digest = sha256_of(path)
-        except OSError:
-            continue  # unreadable file: skipped here; scan_photos.py logs these
-        photos.setdefault(digest, []).append(path)
-        if i % 500 == 0:
-            print(f"  hashed {i} of {len(paths)} files")
-    return photos
-
-
-def read_tags(path):
-    """{photo_id: row} from face_tags.csv, in file order. Missing file -> {}."""
-    if not path.exists():
-        return {}
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        if reader.fieldnames != TAGS_HEADER:
-            raise ValueError(f"{TAGS_FILE} has unexpected columns; expected {','.join(TAGS_HEADER)}")
-        return {row["photo_id"]: row for row in reader if row["photo_id"]}
-
-
-def read_persons(path):
-    """List of person rows from persons.csv. Missing or old header-only file -> []."""
-    if not path.exists():
-        return []
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        header = reader.fieldnames
-    if header == OLD_PERSONS_HEADER and not rows:
-        return []  # empty template from an older scan: rewritten with the new header on Save
-    if header != PERSONS_HEADER:
-        raise ValueError(f"{PERSONS_FILE} has unexpected columns; expected {','.join(PERSONS_HEADER)}")
-    ids, keys = set(), set()
-    for n, row in enumerate(rows, 2):  # line 1 is the header
-        pid, key = row["person_id"], name_key(row["fullname"] or "")
-        if not re.fullmatch(r"p\d{4,}", pid or "") or pid in ids:
-            raise ValueError(f"{PERSONS_FILE} line {n}: person_id missing, malformed or repeated")
-        if not key or key in keys:
-            raise ValueError(f"{PERSONS_FILE} line {n}: fullname missing or repeated")
-        if birth_date_problem(row["birth_date"] or ""):
-            raise ValueError(f"{PERSONS_FILE} line {n}: birth_date is not YYYY-MM-DD")
-        ids.add(pid)
-        keys.add(key)
-    return [{k: (row[k] or "") for k in PERSONS_HEADER} for row in rows]
-
-
-def write_csv_safely(path, header, rows):
-    """Write to a temporary file first, then replace, so a crash never leaves a half-written file."""
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=header)
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(tmp, path)
-
-
 def id_number(person_id):
     return int(person_id[1:])
+
+
+# ---------------------------------------------------------------------------
+# Connection and queries
+# ---------------------------------------------------------------------------
+def load_queries():
+    """{name: Cypher text}. All files are read at start, so a missing one stops the tool at once."""
+    missing = [n for n in QUERY_NAMES if not (QUERY_DIR / f"{n}.cypher").exists()]
+    if missing:
+        raise FileNotFoundError(f"missing query file(s) in neo4j_scripts/tag_photos/: {', '.join(missing)}")
+    return {n: (QUERY_DIR / f"{n}.cypher").read_text(encoding="utf-8") for n in QUERY_NAMES}
+
+
+def read_neo4j_auth(env_path):
+    """(user, password) from NEO4J_AUTH=user/password in .env. The values are never printed."""
+    if not env_path.exists():
+        raise ValueError(".env not found in the project root")
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "NEO4J_AUTH":
+            user, sep, password = value.strip().strip('"').strip("'").partition("/")
+            if sep and user and password:
+                return user, password
+            raise ValueError("NEO4J_AUTH in .env is not in the form user/password")
+    raise ValueError("NEO4J_AUTH not found in .env")
+
+
+def connect(db):
+    """An open driver for the chosen database, or a ConnectionError with what to do."""
+    auth = read_neo4j_auth(PROJECT_ROOT / ".env")
+    driver = GraphDatabase.driver(DATABASES[db]["uri"], auth=auth)
+    try:
+        driver.verify_connectivity()
+    except (ServiceUnavailable, OSError):
+        driver.close()
+        raise ConnectionError(f"cannot reach the {db} database. Is it running? "
+                              f"Start it with: {DATABASES[db]['start']}") from None
+    except AuthError:
+        driver.close()
+        raise ConnectionError(f"the {db} database refused the user/password from NEO4J_AUTH in .env") from None
+    return driver
+
+
+def run_read(driver, query, **params):
+    """Run one read query; returns the records as dicts.
+    https://neo4j.com/docs/python-manual/current/query-simple/"""
+    records, _summary, _keys = driver.execute_query(query, params, database_=DATABASE_NAME,
+                                                    routing_="r")
+    return [r.data() for r in records]
+
+
+# ---------------------------------------------------------------------------
+# Storage location of the folder (ADR 0010, 0016)
+# ---------------------------------------------------------------------------
+def split_ref(ref):
+    """'vol:1A2B-3C4D:/Photos/2019' -> ('vol', '1A2B-3C4D', ['Photos', '2019']); None if not in that form."""
+    parts = (ref or "").split(":", 2)
+    if len(parts) != 3 or not parts[2].startswith("/"):
+        return None
+    return parts[0], parts[1], [p for p in parts[2].split("/") if p]
+
+
+def find_location(own_ref, locations, exact):
+    """(location, levels up from the folder to the location root, warning or None).
+    exact=True (--source-ref given): the folder is the location root with exactly this source_ref.
+    Otherwise: the location whose folder contains this folder, on the same drive; folder names are
+    compared ignoring case (as Windows does), whole names only (/Photos does not contain /Photos2)."""
+    if not own_ref:
+        return None, 0, None
+    if exact:
+        match = [loc for loc in locations if loc["source_ref"] == own_ref]
+        return (match[0], 0, None) if match else (None, 0, None)
+    own = split_ref(own_ref)
+    if own is None:
+        return None, 0, None
+    candidates = []
+    for loc in locations:
+        ref = split_ref(loc["source_ref"])
+        if ref is None or ref[0] != own[0] or ref[1].casefold() != own[1].casefold():
+            continue
+        loc_parts, own_parts = ref[2], own[2]
+        if len(loc_parts) <= len(own_parts) and \
+                [p.casefold() for p in loc_parts] == [p.casefold() for p in own_parts[:len(loc_parts)]]:
+            candidates.append((len(loc_parts), loc, len(own_parts) - len(loc_parts)))
+    if not candidates:
+        return None, 0, None
+    candidates.sort(key=lambda c: c[0])
+    _depth, loc, up = candidates[-1]
+    warning = None
+    if len(candidates) > 1:
+        warning = ("this folder is inside more than one storage location (nested locations); "
+                   "using the innermost one")
+    return loc, up, warning
+
+
+# ---------------------------------------------------------------------------
+# Reading the folder from the graph
+# ---------------------------------------------------------------------------
+def read_folder(driver, queries, folder, location, up):
+    """Rows for the window: {row_id: row}. Row kinds:
+    'photo' (scanned, taggable; one row per Photo, copies grouped), or a greyed-out file row:
+    'no_location', 'not_scanned', 'changed', 'unreadable' (one row per file)."""
+    paths = find_images(folder)
+    rows, file_rows = {}, []
+    if location is None:
+        file_rows = [(p, "no_location", REASON_NO_LOCATION) for p in paths]
+    else:
+        root = folder
+        for _ in range(up):
+            root = root.parent
+        file_ids = {make_file_id(location["storage_id"], p.relative_to(root).as_posix()): p for p in paths}
+        found = {r["file_id"]: r for r in run_read(driver, queries["read_folder"], file_ids=list(file_ids))}
+        for fid, path in file_ids.items():
+            rec = found.get(fid)
+            if rec is None:
+                file_rows.append((path, "not_scanned", REASON_NOT_SCANNED))
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                file_rows.append((path, "unreadable", REASON_UNREADABLE))
+                continue
+            if size != rec["size_bytes"]:
+                file_rows.append((path, "changed", REASON_CHANGED))
+                continue
+            rid = "ph:" + rec["photo_id"]
+            if rid not in rows:
+                manual, fixed = [], []
+                for face in rec["faces"]:
+                    if face["model"] == MANUAL and face["person_ids"]:
+                        manual.append(face["person_ids"][0])
+                    else:
+                        fixed.append(face)  # not manual (e.g. Immich, later) or no person yet: read-only
+                rows[rid] = {"kind": "photo", "photo_id": rec["photo_id"], "paths": [],
+                             "manual": manual, "fixed": fixed, "reason": ""}
+            rows[rid]["paths"].append(path)
+    for i, (path, kind, reason) in enumerate(file_rows):
+        rows[f"file:{i}"] = {"kind": kind, "photo_id": None, "paths": [path],
+                             "manual": [], "fixed": [], "reason": reason}
+    return rows
+
+
+def read_persons(driver, queries):
+    """{person_id: person} from the graph. birth_date as 'YYYY-MM-DD' or ''."""
+    persons = {}
+    for r in run_read(driver, queries["read_persons"]):
+        persons[r["person_id"]] = {
+            "person_id": r["person_id"], "fullname": r["fullname"] or "",
+            "first_name": r["first_name"] or "", "last_name": r["last_name"] or "",
+            "birth_date": r["birth_date"] or "", "faces": r["faces"], "links": r["links"]}
+    return persons
+
+
+# ---------------------------------------------------------------------------
+# Tag session: the tags and persons as shown, compared with what was read (no window code here,
+# so it can be tested without a window)
+# ---------------------------------------------------------------------------
+EDITABLE = ("fullname", "first_name", "last_name", "birth_date")
+
+
+class TagSession:
+    def __init__(self, rows, persons):
+        self.rows = rows
+        self.persons = persons
+        self.persons_orig = copy.deepcopy(persons)
+        # Names shown alphabetically on open (the graph returns them in no particular order).
+        self.tags = {rid: sorted(row["manual"], key=lambda pid: name_key(persons[pid]["fullname"]))
+                     for rid, row in rows.items() if row["kind"] == "photo"}
+        self.tags_orig = copy.deepcopy(self.tags)
+        self.deleted = set()  # person_ids read from the graph and deleted here
+        in_folder = {}
+        for row in rows.values():
+            for pid in row["manual"] + [p for f in row["fixed"] for p in f["person_ids"]]:
+                in_folder[pid] = in_folder.get(pid, 0) + 1
+        # Faces of each person on photos that are NOT in this folder (they don't change here).
+        self.outside = {pid: p["faces"] - in_folder.get(pid, 0) for pid, p in persons.items()}
+        self.fixed_count = {}
+        for row in rows.values():
+            for f in row["fixed"]:
+                for pid in f["person_ids"]:
+                    self.fixed_count[pid] = self.fixed_count.get(pid, 0) + 1
+
+    # --- reading -----------------------------------------------------------
+    def editable(self, rid):
+        return self.rows[rid]["kind"] == "photo"
+
+    def names_text(self, rid):
+        return "; ".join(self.persons[pid]["fullname"] for pid in self.tags.get(rid, []))
+
+    def fixed_text(self, rid):
+        """Faces not tagged by hand (read-only here): their persons, or 'unknown'."""
+        names = []
+        for f in self.rows[rid]["fixed"]:
+            names += [self.persons[p]["fullname"] for p in f["person_ids"] if p in self.persons] or ["unknown"]
+        return "; ".join(names)
+
+    def usage(self, pid):
+        """Number of photos the person is in: outside this folder + tags here + read-only faces here."""
+        here = sum(1 for pids in self.tags.values() if pid in pids)
+        return self.outside.get(pid, 0) + here + self.fixed_count.get(pid, 0)
+
+    def find_by_name(self, name):
+        key = name_key(name)
+        return next((pid for pid, p in self.persons.items() if name_key(p["fullname"]) == key), None)
+
+    def tags_changed(self, rid):
+        """The order of names in a photo does not matter, only which persons."""
+        return set(self.tags[rid]) != set(self.tags_orig[rid])
+
+    def is_dirty(self):
+        if self.deleted or any(self.tags_changed(rid) for rid in self.tags):
+            return True
+        if set(self.persons) != set(self.persons_orig):
+            return True
+        return any(self.persons[pid][k] != self.persons_orig[pid][k] for pid in self.persons for k in EDITABLE)
+
+    # --- editing -----------------------------------------------------------
+    def next_person_id(self):
+        known = set(self.persons) | set(self.persons_orig) | self.deleted
+        return f"p{max((id_number(pid) for pid in known), default=0) + 1:04d}"
+
+    def create_person(self, fullname):
+        pid = self.next_person_id()
+        first, last = split_fullname(fullname)
+        self.persons[pid] = {"person_id": pid, "fullname": fullname, "first_name": first, "last_name": last,
+                             "birth_date": "", "faces": 0, "links": 0}
+        return pid
+
+    def set_names(self, rid, text):
+        """Apply the typed names to a photo row; unknown names become new persons. True if changed."""
+        if not self.editable(rid):
+            return False
+        pids = []
+        for name in parse_names(text):
+            pid = self.find_by_name(name) or self.create_person(name)
+            if pid not in pids:
+                pids.append(pid)
+        if pids == self.tags[rid]:
+            return False
+        self.tags[rid] = pids
+        return True
+
+    def update_person(self, pid, fullname, first, last, birth):
+        """Apply edited fields; returns an error text, or None when accepted."""
+        p = self.persons[pid]
+        fullname, first, last, birth = clean_name(fullname), clean_name(first), clean_name(last), birth.strip()
+        if not fullname:
+            return "The full name cannot be empty."
+        if NAME_SEPARATOR in fullname:
+            return f"A name cannot contain '{NAME_SEPARATOR}'."
+        other = self.find_by_name(fullname)
+        if other is not None and other != pid:
+            return f"{other} already has this name. Merging two persons is not supported yet."
+        problem = birth_date_problem(birth)
+        if problem:
+            return problem
+        if fullname != p["fullname"] and (first, last) == split_fullname(p["fullname"]):
+            first, last = split_fullname(fullname)  # still the automatic split: re-split the new name
+        p.update(fullname=fullname, first_name=first, last_name=last, birth_date=birth)
+        return None
+
+    def can_delete(self, pid):
+        """Only when nothing points to the person: no tag anywhere, no other relationship in the graph."""
+        p = self.persons[pid]
+        return self.usage(pid) == 0 and p["links"] - p["faces"] == 0
+
+    def delete_person(self, pid):
+        if not self.can_delete(pid):
+            return False
+        if pid in self.persons_orig:
+            self.deleted.add(pid)
+        del self.persons[pid]
+        return True
 
 
 # ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
 class TagApp:
-    def __init__(self, root, source, out, photos, tags, persons):
+    def __init__(self, root, folder, db, location_text, session):
         self.root = root
-        self.source = source
-        self.tags_path = out / TAGS_FILE
-        self.persons_path = out / PERSONS_FILE
-        self.photos = photos              # photo_id -> [paths]
-        self.tags = tags                  # photo_id -> row (all rows of face_tags.csv, as last saved)
-        self.names = {pid: parse_names(tags[pid]["person_names"]) if pid in tags else []
-                      for pid in photos}  # photo_id -> [names] for the photos in --source
-        self.persons = persons            # list of person rows (dicts with PERSONS_HEADER keys)
-        self.dirty = False
-        self.current = None               # photo_id shown on the right
+        self.db = db
+        self.location_text = location_text
+        self.s = session
+        self.current = None               # row id shown on the right
         self.current_person = None        # person_id in the Persons editor
         self.pil_image = None
         self.tk_image = None
 
-        root.title("Tag persons in photos")
+        root.title(f"Tag persons in photos ({db} database)")
         root.geometry("1200x750")
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<Control-s>", lambda e: self.save())
 
-        # Top: the full source path, always visible.
+        # Top: the full folder path and its storage location, always visible.
         top = ttk.Frame(root, padding=(8, 6))
         top.pack(side="top", fill="x")
-        ttk.Label(top, text="Source:", font=("", 9, "bold")).pack(side="left")
-        ttk.Label(top, text=str(source)).pack(side="left", padx=(4, 0))
+        ttk.Label(top, text="Folder:", font=("", 9, "bold")).pack(side="left")
+        ttk.Label(top, text=str(folder)).pack(side="left", padx=(4, 16))
+        ttk.Label(top, text="Location:", font=("", 9, "bold")).pack(side="left")
+        ttk.Label(top, text=location_text).pack(side="left", padx=(4, 0))
 
         # Bottom: status line.
         self.status = tk.StringVar()
@@ -200,9 +412,8 @@ class TagApp:
         self.tabs.pack(fill="both", expand=True)
         self.build_photos_tab()
         self.build_persons_tab()
-        self.tabs.bind("<<NotebookTabChanged>>", self.on_tab_changed)
+        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self.apply_entry())
 
-        self.sync_persons()  # persons created here for names already in face_tags.csv count as a change
         self.refresh_persons_table()
         first = self.table.get_children()
         if first:
@@ -223,6 +434,7 @@ class TagApp:
         self.table.heading("persons", text="Persons")
         self.table.column("photo", width=220)
         self.table.column("persons", width=260)
+        self.table.tag_configure("grey", foreground="gray")
         scroll = ttk.Scrollbar(left, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
 
@@ -245,14 +457,25 @@ class TagApp:
         self.image_label.pack(fill="both", expand=True)
         self.image_label.bind("<Configure>", lambda e: self.render_image())
 
-        for pid, paths in sorted(self.photos.items(), key=lambda item: item[1][0].name.casefold()):
-            self.table.insert("", "end", iid=pid, values=(self.display_name(pid), format_names(self.names[pid])))
+        rows = sorted(self.s.rows.items(), key=lambda item: item[1]["paths"][0].name.casefold())
+        for rid, row in rows:
+            self.table.insert("", "end", iid=rid, values=(self.display_name(rid), self.persons_cell(rid)),
+                              tags=() if self.s.editable(rid) else ("grey",))
         self.table.bind("<<TreeviewSelect>>", self.on_select)
 
-    def display_name(self, pid):
-        paths = self.photos[pid]
-        name = paths[0].name
-        return f"{name} ({len(paths)})" if len(paths) > 1 else name
+    def display_name(self, rid):
+        row = self.s.rows[rid]
+        name = row["paths"][0].name
+        if row["kind"] != "photo":
+            return f"{name}  ({row['kind'].replace('_', ' ')})"
+        return f"{name} ({len(row['paths'])})" if len(row["paths"]) > 1 else name
+
+    def persons_cell(self, rid):
+        text = self.s.names_text(rid)
+        fixed = self.s.fixed_text(rid)
+        if fixed:
+            text = f"{text}  [not editable: {fixed}]" if text else f"[not editable: {fixed}]"
+        return text
 
     def on_select(self, _event=None):
         selected = self.table.selection()
@@ -260,9 +483,14 @@ class TagApp:
             return
         self.apply_entry()  # keep what was typed for the previous photo
         self.current = selected[0]
+        editable = self.s.editable(self.current)
+        self.entry.config(state="normal")
         self.entry.delete(0, "end")
-        self.entry.insert(0, format_names(self.names[self.current]))
-        self.entry.focus_set()
+        self.entry.insert(0, self.s.names_text(self.current))
+        if editable:
+            self.entry.focus_set()
+        else:
+            self.entry.config(state="disabled")
         self.show_photo()
 
     def on_enter(self, _event=None):
@@ -274,22 +502,21 @@ class TagApp:
             self.table.see(nxt)
 
     def apply_entry(self):
-        if self.current is None:
+        if self.current is None or not self.s.editable(self.current):
             return
-        names = parse_names(self.entry.get())
-        if names != self.names[self.current]:
-            self.names[self.current] = names
-            self.dirty = True
-            self.sync_persons()
+        if self.s.set_names(self.current, self.entry.get()):
             self.refresh_persons_table()
-        self.table.set(self.current, "persons", format_names(names))
+        self.table.set(self.current, "persons", self.persons_cell(self.current))
         self.update_status()
 
     def show_photo(self):
-        paths = self.photos[self.current]
-        self.file_label.config(text="\n".join(str(p) for p in paths))
+        row = self.s.rows[self.current]
+        lines = [str(p) for p in row["paths"]]
+        if row["reason"]:
+            lines.insert(0, row["reason"])
+        self.file_label.config(text="\n".join(lines))
         try:
-            with Image.open(paths[0]) as img:
+            with Image.open(row["paths"][0]) as img:
                 self.pil_image = ImageOps.exif_transpose(img)  # rotate as the camera intended
                 self.pil_image.load()
         except Exception as e:  # corrupt or unsupported file
@@ -328,7 +555,7 @@ class TagApp:
         self.ptable.bind("<<TreeviewSelect>>", self.on_person_select)
 
         editor = ttk.Frame(frame)
-        self.pvars = {k: tk.StringVar() for k in ("fullname", "first_name", "last_name", "birth_date")}
+        self.pvars = {k: tk.StringVar() for k in EDITABLE}
         labels = (("fullname", "Full name"), ("first_name", "First name"), ("last_name", "Last name"),
                   ("birth_date", "Birth date (YYYY-MM-DD)"))
         for col, (key, text) in enumerate(labels):
@@ -341,57 +568,25 @@ class TagApp:
                                         state="disabled")
         self.delete_button.grid(row=1, column=5, padx=(0, 6))
         ttk.Button(editor, text="Save", command=self.save).grid(row=1, column=6)
-        ttk.Label(editor, text="⚠ = not in any tag (can be deleted). Renaming a person renames them "
-                               "in every tag.", foreground="gray").grid(row=2, column=0, columnspan=7,
-                                                                        sticky="w", pady=(6, 0))
+        ttk.Label(editor, text="Photos = photos in the whole graph. ⚠ = in no photo (can be deleted).",
+                  foreground="gray").grid(row=2, column=0, columnspan=7, sticky="w", pady=(6, 0))
 
         editor.pack(side="bottom", fill="x", pady=(6, 0))
         scroll.pack(side="right", fill="y")
         self.ptable.pack(side="left", fill="both", expand=True)
 
-    def tagged_name_lists(self):
-        """Every tag's list of names: photos in --source (live) + rows tagged from other folders."""
-        lists = [self.names[pid] for pid in self.table.get_children()]
-        lists += [parse_names(row["person_names"]) for pid, row in self.tags.items() if pid not in self.photos]
-        return lists
-
-    def usage(self):
-        """{name key: number of photos} over all tags."""
-        counts = {}
-        for names in self.tagged_name_lists():
-            for name in names:
-                counts[name_key(name)] = counts.get(name_key(name), 0) + 1
-        return counts
-
-    def find_person(self, key):
-        return next((p for p in self.persons if name_key(p["fullname"]) == key), None)
-
-    def sync_persons(self):
-        """Create a person for every tagged name that has none yet (ADR 0015). Never deletes."""
-        for names in self.tagged_name_lists():
-            for name in names:
-                if self.find_person(name_key(name)) is None:
-                    n = max((id_number(p["person_id"]) for p in self.persons), default=0) + 1
-                    first, last = split_fullname(name)
-                    self.persons.append({"person_id": f"p{n:04d}", "fullname": name, "first_name": first,
-                                         "last_name": last, "birth_date": ""})
-                    self.dirty = True
-
     def refresh_persons_table(self):
-        counts = self.usage()
         selected = self.current_person
         self.ptable.delete(*self.ptable.get_children())
-        for p in sorted(self.persons, key=lambda p: id_number(p["person_id"])):
-            used = counts.get(name_key(p["fullname"]), 0)
-            self.ptable.insert("", "end", iid=p["person_id"],
-                               values=(p["person_id"], p["fullname"], p["first_name"], p["last_name"],
+        for pid in sorted(self.s.persons, key=id_number):
+            p = self.s.persons[pid]
+            used = self.s.usage(pid)
+            self.ptable.insert("", "end", iid=pid,
+                               values=(pid, p["fullname"], p["first_name"], p["last_name"],
                                        p["birth_date"], used if used else "0 ⚠"))
         if selected and self.ptable.exists(selected):
             self.ptable.selection_set(selected)
         self.update_status()
-
-    def on_tab_changed(self, _event=None):
-        self.apply_entry()
 
     def on_person_select(self, _event=None):
         selected = self.ptable.selection()
@@ -401,96 +596,47 @@ class TagApp:
             self.ptable.selection_set(self.current_person)  # stay until the edit is fixed
             return
         self.current_person = selected[0]
-        p = self.get_person(self.current_person)
+        p = self.s.persons[self.current_person]
         for key, var in self.pvars.items():
             var.set(p[key])
-        used = self.usage().get(name_key(p["fullname"]), 0)
-        self.delete_button.config(state="normal" if used == 0 else "disabled")
-
-    def get_person(self, person_id):
-        return next(p for p in self.persons if p["person_id"] == person_id)
+        self.delete_button.config(state="normal" if self.s.can_delete(self.current_person) else "disabled")
 
     def person_fields_changed(self):
-        if not self.current_person or self.find_person_by_id(self.current_person) is None:
+        if not self.current_person or self.current_person not in self.s.persons:
             return False
-        p = self.get_person(self.current_person)
+        p = self.s.persons[self.current_person]
         return any(clean_name(var.get()) != p[key] for key, var in self.pvars.items())
-
-    def find_person_by_id(self, person_id):
-        return next((p for p in self.persons if p["person_id"] == person_id), None)
 
     def apply_person(self):
         """Apply the editor fields to the selected person. Returns False if refused."""
         if not self.current_person:
             return True
-        p = self.get_person(self.current_person)
-        fullname = clean_name(self.pvars["fullname"].get())
-        first = clean_name(self.pvars["first_name"].get())
-        last = clean_name(self.pvars["last_name"].get())
-        birth = self.pvars["birth_date"].get().strip()
-        if not fullname:
-            messagebox.showerror("Person", "The full name cannot be empty.")
+        error = self.s.update_person(self.current_person, *(self.pvars[k].get() for k in EDITABLE))
+        if error:
+            messagebox.showerror("Person", error)
             return False
-        if NAME_SEPARATOR in fullname:
-            messagebox.showerror("Person", f"A name cannot contain '{NAME_SEPARATOR}'.")
-            return False
-        other = self.find_person(name_key(fullname))
-        if other is not None and other is not p:
-            messagebox.showerror("Person", f"{other['person_id']} already has this name. "
-                                           "Merging two persons is not supported yet.")
-            return False
-        problem = birth_date_problem(birth)
-        if problem:
-            messagebox.showerror("Birth date", problem)
-            return False
-
-        if fullname != p["fullname"] and (first, last) == split_fullname(p["fullname"]):
-            first, last = split_fullname(fullname)  # still the automatic split: re-split the new name
-        new = {"person_id": p["person_id"], "fullname": fullname, "first_name": first,
-               "last_name": last, "birth_date": birth}
-        if new == p:
-            return True
-        if fullname != p["fullname"]:
-            self.rename_in_tags(p["fullname"], fullname)
-        p.update(new)
-        self.dirty = True
-        self.refresh_persons_table()
+        p = self.s.persons[self.current_person]
         for key, var in self.pvars.items():
             var.set(p[key])
+        self.refresh_persons_table()
+        for rid in self.table.get_children():  # a rename shows in every photo row
+            self.table.set(rid, "persons", self.persons_cell(rid))
+        if self.current and self.s.editable(self.current):
+            self.entry.delete(0, "end")
+            self.entry.insert(0, self.s.names_text(self.current))
         return True
 
-    def rename_in_tags(self, old, new):
-        """Replace a name (ignoring case) in every tag: photos in --source and rows from other folders."""
-        key = name_key(old)
-
-        def renamed(names):
-            return parse_names(format_names([new if name_key(n) == key else n for n in names]))
-
-        for pid in self.photos:
-            if any(name_key(n) == key for n in self.names[pid]):
-                self.names[pid] = renamed(self.names[pid])
-                self.table.set(pid, "persons", format_names(self.names[pid]))
-        for pid, row in self.tags.items():
-            if pid not in self.photos:
-                row["person_names"] = format_names(renamed(parse_names(row["person_names"])))
-        if self.current:
-            self.entry.delete(0, "end")
-            self.entry.insert(0, format_names(self.names[self.current]))
-
     def delete_person(self):
-        if not self.current_person:
+        if not self.current_person or not self.s.can_delete(self.current_person):
             return
-        p = self.get_person(self.current_person)
-        if self.usage().get(name_key(p["fullname"]), 0):
-            return  # still tagged: the button is disabled, this is only a safety net
+        p = self.s.persons[self.current_person]
         if not messagebox.askyesno("Delete person", f"Delete {p['person_id']} {p['fullname']}?"):
             return
-        self.persons.remove(p)
+        self.s.delete_person(self.current_person)
         self.current_person = None
         for var in self.pvars.values():
             var.set("")
         self.delete_button.config(state="disabled")
-        self.dirty = True
         self.refresh_persons_table()
 
     # =======================================================================
@@ -500,79 +646,81 @@ class TagApp:
         self.apply_entry()
         if self.person_fields_changed() and not self.apply_person():
             return False
-        rows = {pid: row for pid, row in self.tags.items() if pid not in self.photos}  # other folders
-        for pid in self.photos:
-            if self.names[pid]:
-                rows[pid] = {"photo_id": pid, "file_name": self.photos[pid][0].name,
-                             "person_names": format_names(self.names[pid])}
-        rows = {pid: row for pid, row in rows.items() if row["person_names"]}
-        # Keep the existing file order; new photos go at the end.
-        ordered = [rows[pid] for pid in self.tags if pid in rows]
-        ordered += [row for pid, row in rows.items() if pid not in self.tags]
-        persons = sorted(self.persons, key=lambda p: id_number(p["person_id"]))
-        try:
-            write_csv_safely(self.tags_path, TAGS_HEADER, ordered)
-            write_csv_safely(self.persons_path, PERSONS_HEADER, persons)
-        except OSError as e:
-            messagebox.showerror("Save failed", f"Could not write the CSV files ({type(e).__name__}).")
-            return False
-        self.tags = {row["photo_id"]: row for row in ordered}
-        self.dirty = False
-        self.update_status(saved=True)
-        return True
+        messagebox.showinfo("Save", "Saving to the graph comes in step 6E2. Nothing was saved.")
+        return False
 
     def on_close(self):
         self.apply_entry()
-        if self.person_fields_changed() and not self.apply_person():
+        if self.s.is_dirty() and not messagebox.askyesno(
+                "Unsaved changes", "Saving is not available yet (step 6E2). Close and lose the changes?"):
             return
-        if self.dirty:
-            answer = messagebox.askyesnocancel("Unsaved changes", "Save changes before closing?")
-            if answer is None:
-                return
-            if answer and not self.save():
-                return
         self.root.destroy()
 
-    def update_status(self, saved=False):
-        tagged = sum(1 for names in self.names.values() if names)
-        no_birth = sum(1 for p in self.persons if not p["birth_date"])
-        state = "saved" if saved else ("unsaved changes" if self.dirty else "no changes")
-        self.status.set(f"{len(self.photos)} photos, {tagged} tagged  |  {len(self.persons)} persons, "
-                        f"{no_birth} without birth date  |  {self.tags_path.parent}  |  {state}")
+    def update_status(self):
+        rows = self.s.rows.values()
+        photos = sum(1 for r in rows if r["kind"] == "photo")
+        grey = sum(1 for r in rows if r["kind"] != "photo")
+        tagged = sum(1 for pids in self.s.tags.values() if pids)
+        no_birth = sum(1 for p in self.s.persons.values() if not p["birth_date"])
+        state = "unsaved changes" if self.s.is_dirty() else "no changes"
+        self.status.set(f"{photos} photos, {tagged} tagged, {grey} greyed out  |  {len(self.s.persons)} persons, "
+                        f"{no_birth} without birth date  |  {self.db} database  |  {state}")
 
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def parse_args(argv):
-    p = argparse.ArgumentParser(description="Tag the persons in each photo (writes face_tags.csv, persons.csv).")
-    p.add_argument("--source", required=True, help="folder with the photos (searched recursively)")
-    p.add_argument("--out", required=True, help="folder for face_tags.csv and persons.csv (e.g. data\\test)")
+    p = argparse.ArgumentParser(description="Tag the persons in each photo; reads and writes the Neo4j graph.")
+    p.add_argument("--folder", required=True, help="folder with the photos (searched recursively)")
+    p.add_argument("--db", required=True, choices=sorted(DATABASES), help="which database: test or real")
+    p.add_argument("--source-ref", default=None,
+                   help="TEST ONLY: treat --folder as the root of the location with this source_ref "
+                        "(the fixtures use test:fixtures)")
     return p.parse_args(argv)
+
+
+def open_folder(driver, queries, folder, source_ref=None):
+    """Everything the window needs: (session, location text, warning or None). No window code."""
+    locations = run_read(driver, queries["read_locations"])
+    own_ref = source_ref if source_ref is not None else detect_source_ref(folder)
+    location, up, warning = find_location(own_ref, locations, exact=source_ref is not None)
+    rows = read_folder(driver, queries, folder, location, up)
+    persons = read_persons(driver, queries)
+    text = location["name"] if location else "none (not scanned)"
+    return TagSession(rows, persons), text, warning
 
 
 def main(argv=None):
     args = parse_args(argv)
-    source = Path(args.source).resolve()
-    out = Path(args.out)
-    if not source.is_dir():
-        print("ERROR: --source is not a folder.", file=sys.stderr)
+    folder = Path(args.folder).resolve()  # resolve() also gives the real upper/lower case of the path
+    if args.source_ref is not None and args.db != "test":
+        print("ERROR: --source-ref is only for the test database (--db test).", file=sys.stderr)
         return 2
-    out.mkdir(parents=True, exist_ok=True)
+    if not folder.is_dir():
+        print("ERROR: --folder is not a folder.", file=sys.stderr)
+        return 2
     try:
-        tags = read_tags(out / TAGS_FILE)
-        persons = read_persons(out / PERSONS_FILE)
-    except ValueError as e:
+        queries = load_queries()
+        driver = connect(args.db)
+    except (FileNotFoundError, ValueError, ConnectionError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
+    try:
+        session, location_text, warning = open_folder(driver, queries, folder, args.source_ref)
+        if warning:
+            print(f"WARNING: {warning}")
+        kinds = {}
+        for row in session.rows.values():
+            kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
+        print(f"{args.db} database: {kinds.get('photo', 0)} photos; greyed out: "
+              f"{sum(v for k, v in kinds.items() if k != 'photo')}; {len(session.persons)} persons.")
 
-    print("Hashing files...")
-    photos = collect_photos(source)
-    print(f"{len(photos)} unique photos; {len(tags)} tagged photos, {len(persons)} persons in --out.")
-
-    root = tk.Tk()
-    TagApp(root, source, out, photos, tags, persons)
-    root.mainloop()
+        root = tk.Tk()
+        TagApp(root, folder, args.db, location_text, session)
+        root.mainloop()
+    finally:
+        driver.close()
     return 0
 
 

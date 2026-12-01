@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6E — `tag_photos.py` on the graph (plan below, details to propose).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6E2 — Save to the graph (6E1 done; plan below).
 
 ## Steps
 
@@ -162,7 +162,14 @@ Revised order: model first, then test data in the graph, then the tool on top of
   via `source_ref`; rows for scanned / not scanned / changed-since-scan; Save in one transaction (Persons, Faces,
   deletes of `manual` Faces, recomputed `person_count` and `age_in_photo`); dated backup after Save,
   last 30 kept, unchanged skipped ([ADR 0017](adr/0017-dated-tag-backups.md)); `data/test/tags_backup/` in `.gitignore`.
-  Adds the `neo4j` driver to `requirements.txt`.
+  Adds the `neo4j` driver to `requirements.txt`. Done in four parts:
+  - **E1 reading** ✅ (2026-12-01): `neo4j==6.4.1`; queries `neo4j_scripts/tag_photos/read_locations|read_folder|read_persons.cypher`;
+    location via `source_ref` (innermost, case-insensitive, whole folder names); rows photo / not scanned / changed /
+    no location; tag logic in `TagSession` (no window code, testable); editing in memory, Save disabled.
+    `--source-ref` refused with `--db real`. `data/test/face_tags.csv` and `persons.csv` removed (now `tags_fixture/`).
+    Headless check on `neo4j-test`: fixture tags read correctly; changed file and new file greyed out; folder
+    in no location all greyed out; nested/case/`/Photos2` location cases correct. `tools/tag_photos.md` is rewritten in H.
+  - **E2 Save** ⬜ · **E3 backups** ⬜ · **E4 test script + manual test** ⬜
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
