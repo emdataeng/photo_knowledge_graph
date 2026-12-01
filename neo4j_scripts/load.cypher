@@ -57,6 +57,12 @@ REQUIRE (n.`alert_id`) IS UNIQUE;
 CREATE CONSTRAINT `suggestion_id_Suggestion_uniq` IF NOT EXISTS
 FOR (n: `Suggestion`)
 REQUIRE (n.`suggestion_id`) IS UNIQUE;
+// Counter: one node per ID sequence, e.g. (:Counter {name: 'person_id', last: 10}).
+// last = highest number ever handed out; only goes up, so a deleted person_id is never reused (ADR 0018).
+// Written by tools/tag_photos.py and restore_tags.cypher, not by this script.
+CREATE CONSTRAINT `name_Counter_uniq` IF NOT EXISTS
+FOR (n: `Counter`)
+REQUIRE (n.`name`) IS UNIQUE;
 
 // INDEX creation
 // --------------
@@ -253,7 +259,7 @@ CALL {
 // Runs after every load. Aggregates are derived from the graph, never loaded from CSV.
 
 // Photo.person_count = number of Faces DETECTED_IN the Photo
-// (same statement in restore_tags.cypher: keep both in sync)
+// (same statement in restore_tags.cypher and neo4j_scripts/tag_photos/: keep all three in sync)
 MATCH (p: `Photo`)
 SET p.`person_count` = COUNT { (: `Face`)-[: `DETECTED_IN`]->(p) };
 
@@ -261,7 +267,7 @@ SET p.`person_count` = COUNT { (: `Face`)-[: `DETECTED_IN`]->(p) };
 // (ADR 0015). null when either date is missing. Recomputed here because a scan can add the date
 // taken of a photo that was tagged before.
 // https://neo4j.com/docs/cypher-manual/current/functions/temporal/duration/#functions-duration-between
-// (same statement in restore_tags.cypher: keep both in sync)
+// (same statement in restore_tags.cypher and neo4j_scripts/tag_photos/: keep all three in sync)
 MATCH (f: `Face`)
 OPTIONAL MATCH (f)-[: `DETECTED_IN`]->(ph: `Photo`)
 OPTIONAL MATCH (f)-[: `OF_PERSON`]->(pe: `Person`)

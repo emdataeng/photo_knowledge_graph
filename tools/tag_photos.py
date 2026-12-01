@@ -12,7 +12,8 @@ Test example (the fixtures are scanned with source_ref "test:fixtures", not a dr
   scanner's own functions. Files not in the graph, or changed since the scan, are shown greyed out.
 - Photos tab: one row per Photo; type persons separated by ";" and press Enter. ADR 0014.
 - Persons tab: every Person in the graph; edit first/last name and birth date. ADR 0015.
-- Step 6E1: reading only. Saving to the graph comes in step 6E2.
+- Save (button or Ctrl+S) writes all changes in ONE transaction: all or nothing. New person_ids come from a
+  counter in the graph, so a deleted person_id is never reused (ADR 0018).
 
 The Cypher queries are in neo4j_scripts/tag_photos/ (one query per file, ADR 0016).
 Full documentation: tools/tag_photos.md.
@@ -21,6 +22,7 @@ Privacy: everything runs locally. The terminal shows counts only, never paths or
 
 import argparse
 import copy
+import hashlib
 import re
 import sys
 import tkinter as tk
@@ -29,7 +31,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 from neo4j import GraphDatabase
-from neo4j.exceptions import AuthError, ServiceUnavailable
+from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
 from PIL import Image, ImageOps, ImageTk
 
 # Reuse the scanner's file walk, file_id and source_ref, so the IDs here are exactly the IDs in the graph.
@@ -39,7 +41,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from scan_photos import detect_source_ref, find_images, make_file_id  # noqa: E402
 
 QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
-QUERY_NAMES = ["read_locations", "read_folder", "read_persons"]
+QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter",
+               "save_counter", "save_persons", "delete_faces", "save_faces", "delete_persons",
+               "recompute_person_count", "recompute_ages"]
 DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688
     "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real"},
     "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test"},
@@ -102,6 +106,11 @@ def birth_date_problem(text):
 
 def id_number(person_id):
     return int(person_id[1:])
+
+
+def make_face_id(photo_id, person_id):
+    """ADR 0015: SHA-256 of 'photo_id/person_id', so the same tag always gets the same Face."""
+    return hashlib.sha256(f"{photo_id}/{person_id}".encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -263,9 +272,10 @@ EDITABLE = ("fullname", "first_name", "last_name", "birth_date")
 
 
 class TagSession:
-    def __init__(self, rows, persons):
+    def __init__(self, rows, persons, counter_last=0):
         self.rows = rows
         self.persons = persons
+        self.counter_last = counter_last  # highest person_id number ever handed out (ADR 0018)
         self.persons_orig = copy.deepcopy(persons)
         # Names shown alphabetically on open (the graph returns them in no particular order).
         self.tags = {rid: sorted(row["manual"], key=lambda pid: name_key(persons[pid]["fullname"]))
@@ -320,8 +330,10 @@ class TagSession:
 
     # --- editing -----------------------------------------------------------
     def next_person_id(self):
+        """Counter in the graph, highest person_id in the graph, IDs created here: + 1 (ADR 0018)."""
         known = set(self.persons) | set(self.persons_orig) | self.deleted
-        return f"p{max((id_number(pid) for pid in known), default=0) + 1:04d}"
+        highest = max([self.counter_last] + [id_number(pid) for pid in known])
+        return f"p{highest + 1:04d}"
 
     def create_person(self, fullname):
         pid = self.next_person_id()
@@ -376,16 +388,82 @@ class TagSession:
         del self.persons[pid]
         return True
 
+    # --- what Save sends ---------------------------------------------------
+    def changes(self):
+        """Differences between the window and what was read from the graph, as query parameters."""
+        new_ids = sorted((pid for pid in self.persons if pid not in self.persons_orig), key=id_number)
+        changed = [pid for pid in self.persons if pid in self.persons_orig
+                   and any(self.persons[pid][k] != self.persons_orig[pid][k] for k in EDITABLE)]
+        persons = [{"person_id": pid, "fullname": self.persons[pid]["fullname"],
+                    "first_name": self.persons[pid]["first_name"], "last_name": self.persons[pid]["last_name"],
+                    "birth_date": self.persons[pid]["birth_date"] or None}
+                   for pid in new_ids + changed]
+        removed, added = [], []
+        for rid in self.tags:
+            photo_id = self.rows[rid]["photo_id"]
+            before, now = set(self.tags_orig[rid]), set(self.tags[rid])
+            removed += [make_face_id(photo_id, pid) for pid in sorted(before - now)]
+            added += [{"face_id": make_face_id(photo_id, pid), "photo_id": photo_id, "person_id": pid}
+                      for pid in sorted(now - before)]
+        return {"new_ids": new_ids, "persons": persons, "removed_faces": removed, "added_faces": added,
+                "deleted_persons": sorted(self.deleted, key=id_number)}
+
+
+# ---------------------------------------------------------------------------
+# Save: one transaction, all or nothing (ADR 0016)
+# ---------------------------------------------------------------------------
+class SaveConflict(Exception):
+    """The graph changed since the folder was opened; the transaction is rolled back."""
+
+
+def save_changes(driver, queries, ch):
+    """Write the changes of TagSession.changes() in one transaction. Raises SaveConflict (nothing saved)
+    when the graph no longer matches what the window read.
+    execute_write: one transaction, retried on temporary errors, rolled back when the function raises.
+    https://neo4j.com/docs/python-manual/current/transactions/"""
+
+    def expect(result, key, wanted, what):
+        got = result.single()[key]
+        if got != wanted:
+            raise SaveConflict(f"{what}: expected {wanted}, got {got}")
+
+    def work(tx):
+        if ch["new_ids"]:  # 1. counter first: it also locks the counter until the end (ADR 0018)
+            numbers = [id_number(pid) for pid in ch["new_ids"]]
+            before = tx.run(queries["save_counter"], highest_new=max(numbers)).single()["before"]
+            if min(numbers) <= before:
+                raise SaveConflict("new person IDs were already handed out by another Save")
+        if ch["persons"]:  # 2. persons, new and changed
+            tx.run(queries["save_persons"], persons=ch["persons"]).consume()
+        if ch["removed_faces"]:  # 3. before deleting persons: a person's last tag may be removed now
+            expect(tx.run(queries["delete_faces"], face_ids=ch["removed_faces"]), "deleted",
+                   len(ch["removed_faces"]), "faces deleted")
+        if ch["added_faces"]:  # 4.
+            expect(tx.run(queries["save_faces"], faces=ch["added_faces"]), "saved",
+                   len(ch["added_faces"]), "faces saved")
+        if ch["deleted_persons"]:  # 5.
+            expect(tx.run(queries["delete_persons"], person_ids=ch["deleted_persons"]), "deleted",
+                   len(ch["deleted_persons"]), "persons deleted")
+        tx.run(queries["recompute_person_count"]).consume()  # 6.
+        tx.run(queries["recompute_ages"]).consume()
+
+    with driver.session(database=DATABASE_NAME) as session:
+        session.execute_write(work)
+
 
 # ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
 class TagApp:
-    def __init__(self, root, folder, db, location_text, session):
+    def __init__(self, root, folder, db, location_text, session, save_fn, reload_fn):
+        """save_fn(changes) writes to the graph; reload_fn() returns a fresh TagSession read from the graph."""
         self.root = root
         self.db = db
         self.location_text = location_text
         self.s = session
+        self.save_fn = save_fn
+        self.reload_fn = reload_fn
+        self.saved_once = False
         self.current = None               # row id shown on the right
         self.current_person = None        # person_id in the Persons editor
         self.pil_image = None
@@ -457,11 +535,15 @@ class TagApp:
         self.image_label.pack(fill="both", expand=True)
         self.image_label.bind("<Configure>", lambda e: self.render_image())
 
+        self.fill_photo_table()
+        self.table.bind("<<TreeviewSelect>>", self.on_select)
+
+    def fill_photo_table(self):
+        self.table.delete(*self.table.get_children())
         rows = sorted(self.s.rows.items(), key=lambda item: item[1]["paths"][0].name.casefold())
         for rid, row in rows:
             self.table.insert("", "end", iid=rid, values=(self.display_name(rid), self.persons_cell(rid)),
                               tags=() if self.s.editable(rid) else ("grey",))
-        self.table.bind("<<TreeviewSelect>>", self.on_select)
 
     def display_name(self, rid):
         row = self.s.rows[rid]
@@ -643,17 +725,56 @@ class TagApp:
     # Save, close, status
     # =======================================================================
     def save(self):
+        """Write all changes in one transaction, then re-read from the graph. Returns True when saved."""
         self.apply_entry()
         if self.person_fields_changed() and not self.apply_person():
             return False
-        messagebox.showinfo("Save", "Saving to the graph comes in step 6E2. Nothing was saved.")
-        return False
+        if not self.s.is_dirty():
+            self.update_status()
+            return True
+        try:
+            self.save_fn(self.s.changes())
+        except SaveConflict as e:
+            messagebox.showerror("Nothing saved",
+                                 f"The graph changed since this folder was opened ({e}).\n\nNothing was saved. "
+                                 "Your changes are still shown but cannot be saved from this window: "
+                                 "note them, close the window and open the folder again.")
+            return False
+        except (Neo4jError, ServiceUnavailable, OSError) as e:
+            messagebox.showerror("Nothing saved", f"Saving to the {self.db} database failed "
+                                                  f"({type(e).__name__}). Nothing was saved; your changes "
+                                                  "are still in the window.")
+            return False
+        self.saved_once = True
+        self.reload_after_save()
+        return True
+
+    def reload_after_save(self):
+        """Show exactly what is now in the graph; keep the selected photo and person when they still exist."""
+        selected, person = self.current, self.current_person
+        self.s = self.reload_fn()
+        self.current = self.current_person = None
+        self.fill_photo_table()
+        self.refresh_persons_table()
+        if selected and self.table.exists(selected):
+            self.table.selection_set(selected)
+            self.table.focus(selected)
+            self.table.see(selected)
+        if person and self.ptable.exists(person):
+            self.ptable.selection_set(person)
+        self.update_status()
 
     def on_close(self):
         self.apply_entry()
-        if self.s.is_dirty() and not messagebox.askyesno(
-                "Unsaved changes", "Saving is not available yet (step 6E2). Close and lose the changes?"):
+        if self.person_fields_changed() and not self.apply_person():
             return
+        if self.s.is_dirty():
+            answer = messagebox.askyesnocancel("Unsaved changes", "Save changes before closing?")
+            if answer is None:
+                return
+            if answer and not self.save() and not messagebox.askyesno(
+                    "Nothing saved", "Close anyway, without saving?"):
+                return
         self.root.destroy()
 
     def update_status(self):
@@ -662,7 +783,7 @@ class TagApp:
         grey = sum(1 for r in rows if r["kind"] != "photo")
         tagged = sum(1 for pids in self.s.tags.values() if pids)
         no_birth = sum(1 for p in self.s.persons.values() if not p["birth_date"])
-        state = "unsaved changes" if self.s.is_dirty() else "no changes"
+        state = "unsaved changes" if self.s.is_dirty() else ("saved" if self.saved_once else "no changes")
         self.status.set(f"{photos} photos, {tagged} tagged, {grey} greyed out  |  {len(self.s.persons)} persons, "
                         f"{no_birth} without birth date  |  {self.db} database  |  {state}")
 
@@ -687,8 +808,9 @@ def open_folder(driver, queries, folder, source_ref=None):
     location, up, warning = find_location(own_ref, locations, exact=source_ref is not None)
     rows = read_folder(driver, queries, folder, location, up)
     persons = read_persons(driver, queries)
+    counter = run_read(driver, queries["read_counter"])
     text = location["name"] if location else "none (not scanned)"
-    return TagSession(rows, persons), text, warning
+    return TagSession(rows, persons, counter[0]["last"] if counter else 0), text, warning
 
 
 def main(argv=None):
@@ -717,7 +839,9 @@ def main(argv=None):
               f"{sum(v for k, v in kinds.items() if k != 'photo')}; {len(session.persons)} persons.")
 
         root = tk.Tk()
-        TagApp(root, folder, args.db, location_text, session)
+        TagApp(root, folder, args.db, location_text, session,
+               save_fn=lambda changes: save_changes(driver, queries, changes),
+               reload_fn=lambda: open_folder(driver, queries, folder, args.source_ref)[0])
         root.mainloop()
     finally:
         driver.close()

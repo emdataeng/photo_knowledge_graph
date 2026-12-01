@@ -24,6 +24,7 @@
 :param restore_faces => 'faces.csv';
 :param restore_detected_in => 'detected_in.csv';
 :param restore_of_person => 'of_person.csv';
+:param restore_counters => 'counters.csv';
 
 // Person: person_id, fullname, first_name, last_name, birth_date (ADR 0015)
 // birth_date is a day, not a moment: date(), not datetime(). Empty cell -> null -> no property.
@@ -39,6 +40,21 @@ CALL {
   SET n.`last_name` = row.`last_name`
   SET n.`birth_date` = date(row.`birth_date`)
 } IN TRANSACTIONS OF 10000 ROWS;
+
+// Counter: name, last (ADR 0018). last only goes UP: it becomes the highest of the current value,
+// the value in the backup, and the highest restored person_id number ('p0010' -> 10).
+// substring('p0010', 1) = '0010'; toInteger('0010') = 10.
+// reduce(...) walks the list and keeps the largest value; coalesce() turns a missing value into 0.
+// https://neo4j.com/docs/cypher-manual/current/functions/list/#functions-reduce
+OPTIONAL MATCH (pe: `Person`)
+WITH max(toInteger(substring(pe.`person_id`, 1))) AS highest
+LOAD CSV WITH HEADERS FROM ($file_path_root + $restore_counters) AS row
+WITH highest, row
+WHERE row.`name` IS NOT NULL
+MERGE (c: `Counter` { `name`: row.`name` })
+SET c.`last` = reduce(m = 0, x IN [coalesce(c.`last`, 0), toInteger(row.`last`),
+                                   CASE row.`name` WHEN 'person_id' THEN coalesce(highest, 0) ELSE 0 END] |
+                      CASE WHEN x > m THEN x ELSE m END);
 
 // Face: face_id, accessories, person_of_interest
 // age_in_photo is not in the CSV: it is recomputed at the end (ADR 0015).
@@ -75,7 +91,8 @@ CALL {
   SET r.`matching_date` = date(row.`matching_date`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
-// AGGREGATE recompute — same statements as in load.cypher: keep both in sync.
+// AGGREGATE recompute — same statements as in load.cypher and neo4j_scripts/tag_photos/recompute_*.cypher:
+// keep all three in sync.
 // (cypher-shell runs one file per call and cannot include another file.)
 
 // Photo.person_count = number of Faces DETECTED_IN the Photo

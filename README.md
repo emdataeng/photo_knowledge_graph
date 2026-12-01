@@ -186,7 +186,8 @@ duplicates, Photos by date and place, and (after Step 6) people and faces.
   expected value of each check, with comments explaining the Cypher.
 - **Test tags (Persons and Faces):** tags live only in the graph
   ([ADR 0016](docs/adr/0016-graph-is-source-of-truth-for-tags.md)), so the test tags are a committed
-  backup folder, `data/test/tags_fixture/` (10 persons, 18 faces on 7 of the 8 test photos), restored
+  backup folder, `data/test/tags_fixture/` (10 persons, 18 faces on 7 of the 8 test photos, `person_id`
+  counter 10: [ADR 0018](docs/adr/0018-person-id-counter.md)), restored
   with [`restore_tags.cypher`](neo4j_scripts/restore_tags.cypher). Run it **after** the load above
   (Faces need the Photos), then the checks:
   ```powershell

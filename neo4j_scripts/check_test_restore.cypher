@@ -7,7 +7,7 @@
 //   1. restore_tags.cypher puts Persons and Faces from a backup folder into the graph correctly;
 //   2. Face.age_in_photo is computed correctly (load.cypher and restore_tags.cypher, ADR 0015);
 //   3. tags survive a normal re-load with load.cypher (ADR 0016).
-// Input: data/test/tags_fixture/ (10 persons, 18 faces), made from the test tags of
+// Input: data/test/tags_fixture/ (10 persons, 18 faces, person_id counter 10), made from the test tags of
 // tools/tag_photos.py; photo dates from tests/fixtures/expected.json.
 //
 // Order (inside the test container, password never printed; $auth = the export line below):
@@ -109,3 +109,11 @@ CALL (p) {
 WITH pe, photo ORDER BY photo
 RETURN 'f same person' AS chk, pe.fullname AS person, count(*) AS n, collect(photo) AS photos
 ORDER BY person;
+
+
+// g) The person_id counter (ADR 0018)
+// -----------------------------------
+// One Counter node per ID sequence; last = highest number ever handed out (never lowered).
+// Expected: one row: person_id, 10.
+MATCH (c:Counter)
+RETURN 'g counter' AS chk, c.name AS name, c.last AS last;

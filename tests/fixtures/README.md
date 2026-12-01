@@ -42,6 +42,7 @@ Persons and Faces for these photos, in the backup format read by `neo4j_scripts/
 | `faces.csv` | 18 | `face_id` = SHA-256 of `photo_id/person_id`; `accessories` empty, `person_of_interest` false |
 | `detected_in.csv` | 18 | `identified_by_model` = `manual` |
 | `of_person.csv` | 18 | `matching_date` = 2026-11-30 (fixed) |
+| `counters.csv` | 1 | `person_id,10`: highest `person_id` number ever handed out ([ADR 0018](../../docs/adr/0018-person-id-counter.md)) |
 
 Cases covered: one person in several photos; names typed with different upper/lower case
 (`Brother finger` / `brother finger`) that must be one person; a tagged photo without a date

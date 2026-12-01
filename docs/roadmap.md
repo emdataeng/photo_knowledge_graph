@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6E2 — Save to the graph (6E1 done; plan below).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6E3 — backups after Save (E1, E2 done; plan below).
 
 ## Steps
 
@@ -169,15 +169,35 @@ Revised order: model first, then test data in the graph, then the tool on top of
     `--source-ref` refused with `--db real`. `data/test/face_tags.csv` and `persons.csv` removed (now `tags_fixture/`).
     Headless check on `neo4j-test`: fixture tags read correctly; changed file and new file greyed out; folder
     in no location all greyed out; nested/case/`/Photos2` location cases correct. `tools/tag_photos.md` is rewritten in H.
-  - **E2 Save** ⬜, including the `person_id` counter ([ADR 0018](adr/0018-person-id-counter.md)):
-    `Counter` constraint in `load.cypher`; `counters.csv` in `restore_tags.cypher`, `tags_fixture/` and
-    `check_test_restore.cypher`. · **E3 backups** ⬜ (five files, with `counters.csv`) · **E4 test script + manual test** ⬜
+  - **E2 Save** ✅ (2026-12-01), including the `person_id` counter ([ADR 0018](adr/0018-person-id-counter.md)):
+    `Counter` constraint in `load.cypher`; `counters.csv` in `restore_tags.cypher` (only raises the counter),
+    `tags_fixture/` and `check_test_restore.cypher` (g). Eight query files in `neo4j_scripts/tag_photos/`
+    (`read_counter`, `save_counter`, `save_persons`, `delete_faces`, `save_faces`, `delete_persons`,
+    `recompute_person_count`, `recompute_ages`); Save = one transaction (counter → persons → delete faces →
+    add faces → delete persons → recompute), every count checked, `SaveConflict` rolls back; re-read after Save.
+    Headless test on `neo4j-test` (37 checks, all pass): add tag, new person `p0011` + counter, remove tag,
+    rename, birth date → ages in all photos, empty birth date, untag + delete in one Save, next ID `p0012`
+    (not reused), two windows creating a person / removing the same tag → second Save cancelled, graph unchanged.
+    Restore with counter 50 keeps 50. Window Save smoke test OK. Reset to fixture: `check_test_restore` as in 6D + Counter 10.
+  - **E3 backups** ⬜ (five files, with `counters.csv`) · **E4 test script + manual test** ⬜
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
   locations; runs scan → verify → load; counts only.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
   (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
+
+### `tag_photos.py`: things to improve (found while testing, 2026-12-01; not planned yet)
+- **Persons tab, nothing selected:** when the tab is first opened, no person is selected, so the edit
+  fields are empty but still editable; typing there and clicking Apply does nothing, with no message.
+  Fix: select the first person by default, or disable the fields and Apply until a person is selected.
+- **Confirm before changing a person:** Apply changes a person straight away, with no confirmation
+  (a name or birth date change affects every photo of that person). Ask the user to confirm, showing
+  the old and new values.
+- **Persons with no photo:** a new name typed on a photo and then removed before Save (e.g. a typo
+  that was corrected) is still saved as a Person with no Face, and its `person_id` is used up
+  (the counter never goes down, ADR 0018). To decide: (A) skip new persons with 0 photos on Save;
+  (B) also an "Add person" button, to add persons with no photo on purpose.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
