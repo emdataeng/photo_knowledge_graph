@@ -169,7 +169,9 @@ Revised order: model first, then test data in the graph, then the tool on top of
     `--source-ref` refused with `--db real`. `data/test/face_tags.csv` and `persons.csv` removed (now `tags_fixture/`).
     Headless check on `neo4j-test`: fixture tags read correctly; changed file and new file greyed out; folder
     in no location all greyed out; nested/case/`/Photos2` location cases correct. `tools/tag_photos.md` is rewritten in H.
-  - **E2 Save** ⬜ · **E3 backups** ⬜ · **E4 test script + manual test** ⬜
+  - **E2 Save** ⬜, including the `person_id` counter ([ADR 0018](adr/0018-person-id-counter.md)):
+    `Counter` constraint in `load.cypher`; `counters.csv` in `restore_tags.cypher`, `tags_fixture/` and
+    `check_test_restore.cypher`. · **E3 backups** ⬜ (five files, with `counters.csv`) · **E4 test script + manual test** ⬜
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested

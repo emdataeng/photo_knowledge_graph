@@ -24,4 +24,5 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 | [0014](0014-tag-persons-in-a-local-window.md) | Tag persons in a local window; tags keyed by `photo_id` | Accepted (storage of tags replaced by 0016) |
 | [0015](0015-persons-and-faces-from-manual-tags.md) | Persons (`fullname`, sequential `person_id`) and Faces from manual tags | Accepted (CSV storage and conversion replaced by 0016) |
 | [0016](0016-graph-is-source-of-truth-for-tags.md) | The graph is the source of truth for tags and persons; the tool works on scanned folders | Accepted (backups changed by 0017) |
-| [0017](0017-dated-tag-backups.md) | Dated tag backups, keep the last 30 | Accepted (test folder `tags_seed/` named `tags_fixture/`, roadmap 6D) |
+| [0017](0017-dated-tag-backups.md) | Dated tag backups, keep the last 30 | Accepted (test folder `tags_seed/` named `tags_fixture/`, roadmap 6D; fifth file `counters.csv` added by 0018) |
+| [0018](0018-person-id-counter.md) | A counter node so a `person_id` is never reused | Accepted |
