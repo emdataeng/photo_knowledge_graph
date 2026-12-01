@@ -150,11 +150,12 @@ Revised order: model first, then test data in the graph, then the tool on top of
   - `load.cypher` AGGREGATE: `Face.age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.
   - Scanner stops creating `persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; `--verify` updated.
 - **D. Test seed** ⬜: one-time conversion of `data/test/face_tags.csv` + `persons.csv` into
-  `data/test/tags_backup/` (`persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; 19 Faces);
+  `data/test/tags_seed/` (`persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; 19 Faces; ADR 0017);
   restore into `neo4j-test`; checks in `check_test_load.cypher`. No real tags exist yet, so no real conversion is needed.
 - **E. `tag_photos.py` on the graph** ⬜: `--folder`, `--db test|real` (+ `--source-ref` for tests); location found
   via `source_ref`; rows for scanned / not scanned / changed-since-scan; Save in one transaction (Persons, Faces,
-  deletes of `manual` Faces, recomputed `person_count` and `age_in_photo`); backup export after Save.
+  deletes of `manual` Faces, recomputed `person_count` and `age_in_photo`); dated backup after Save,
+  last 30 kept, unchanged skipped ([ADR 0017](adr/0017-dated-tag-backups.md)); `data/test/tags_backup/` in `.gitignore`.
   Adds the `neo4j` driver to `requirements.txt`.
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
