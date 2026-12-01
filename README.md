@@ -209,6 +209,17 @@ duplicates, Photos by date and place, and (after Step 6) people and faces.
   A restore only adds and updates; to get exactly the backup's state, first delete all Person, Face and
   Counter nodes (`MATCH (n) WHERE n:Person OR n:Face OR n:Counter DETACH DELETE n` in the test browser,
   port 7475). Backing up the fixture state gives files with the same rows as `tags_fixture/`.
+- **Tagging tool:** [`tests/check_tag_photos.py`](tests/check_tag_photos.py) tests `tools/tag_photos.py`
+  (reading a folder, greyed-out files, editing, Save with conflicts and the `person_id` counter,
+  backups, the window) against `neo4j-test`, after the test load above:
+  ```powershell
+  .venv\Scripts\python tests\check_tag_photos.py
+  ```
+  It must end with `0 failed` (exit code 0). It refuses to run unless the graph holds only the test
+  location `test:fixtures` with File 9 / Photo 8, resets the tags to `tags_fixture/` at the start and at
+  the end, and writes its backups to `data/test/tags_backup_check/` (deleted at the end). What only a
+  person can check (the picture, clicks, messages) is in the manual checklist
+  [`tests/manual_tag_photos.md`](tests/manual_tag_photos.md).
 
 ## License
 

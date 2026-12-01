@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6E4 — committed test script + manual test (E1–E3 done; plan below).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6E4 manual test (`tests/manual_tag_photos.md`, by the user), then 6F scoped scan (plan below).
 
 ## Steps
 
@@ -190,7 +190,12 @@ Revised order: model first, then test data in the graph, then the tool on top of
     (19 faces, counter 11); 31 writes → 30 kept, other folders untouched; leftover `.tmp` cleaned; failed
     write → nothing deleted; window Save → status shows the backup, failing backup → Save still in graph.
     Reset to fixture, test backups removed.
-  - **E4 test script + manual test** ⬜
+  - **E4 test script + manual test** ✅ script (2026-12-01), manual test ⬜ (by the user):
+    `tests/check_tag_photos.py` (E1–E3 checks as one script, 101 checks, all pass): refuses unless the
+    graph holds only `test:fixtures` with File 9 / Photo 8 (refusal checked); resets the tags at start and
+    end (also after an error); backups in `data/test/tags_backup_check/` (gitignored, deleted at the end).
+    README "Testing" documents it. Manual checklist `tests/manual_tag_photos.md` (window, picture,
+    tagging, Persons tab, closing, two windows, greyed-out files, database stopped).
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
@@ -209,6 +214,10 @@ Revised order: model first, then test data in the graph, then the tool on top of
   that was corrected) is still saved as a Person with no Face, and its `person_id` is used up
   (the counter never goes down, ADR 0018). To decide: (A) skip new persons with 0 photos on Save;
   (B) also an "Add person" button, to add persons with no photo on purpose.
+- **Database gone during Save:** the window freezes for ~30–35 s before "Nothing saved", because the
+  driver retries a failed transaction for up to 30 s (`max_transaction_retry_time`,
+  https://neo4j.com/docs/api/python-driver/current/api.html#max-transaction-retry-time). Options: a
+  shorter retry time, or a "Saving..." message while it waits. Found in E4.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared

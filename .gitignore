@@ -11,6 +11,8 @@ data/test/scan_errors.log
 data/test/.tmp/
 # tag backups written by tools/tag_photos.py change on every Save (ADR 0017); the committed test tags are tags_fixture/
 data/test/tags_backup/
+# backups written by tests/check_tag_photos.py (deleted when it ends)
+data/test/tags_backup_check/
 
 # Python clutter
 __pycache__/
