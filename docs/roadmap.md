@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-11-30 · **Resume at:** Step 6C — `tools/build_faces.py` (proposal below, waiting for OK).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6C (revised plan below, [ADR 0016](adr/0016-graph-is-source-of-truth-for-tags.md) accepted).
 
 ## Steps
 
@@ -8,10 +8,10 @@
 |---|---|---|
 | 1 | `CLAUDE.md` with context, privacy rules, structure, IDs, workflow | ✅ Done |
 | 2 | Verify `compose.yaml` mounts, `.gitignore`; pin Neo4j version | ✅ Done |
-| 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`ea2d263`, `d66e8f4`) |
-| 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`0022c56`, `d560246`) |
+| 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`26eda1a`, `a2f206c`) |
+| 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`3cb7249`, `816392b`) |
 | 5 | `scan_photos.py`, test container, test load + checks | ✅ Done (2026-11-29) |
-| 6 | Tagging window, `persons.csv`, tags → faces/detected_in/of_person script, load changes | 🔶 In progress |
+| 6 | Tagging window that reads and writes the graph (ADR 0016), Scan button, load changes | 🔶 In progress |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
 ## Decisions made for Step 5 (2026-11-29)
@@ -131,21 +131,37 @@ Steps as planned:
 
 Decisions: [ADR 0014](adr/0014-tag-persons-in-a-local-window.md) (tagging window),
 [ADR 0015](adr/0015-persons-and-faces-from-manual-tags.md) (persons, faces, `fullname`, `face_id`,
-`age_in_photo` computed, `birth_date` as `date()`). Face node kept: automatic detection will come
-via Immich ([plan](idea_to_integrate_with_immich)).
+`age_in_photo` computed, `birth_date` as `date()`), and
+[ADR 0016](adr/0016-graph-is-source-of-truth-for-tags.md) (**revised 2026-12-01:** tags and persons live
+in the graph; the tool reads/writes Neo4j, works on scanned folders, has a Scan button).
+Face node kept: automatic detection will come via Immich ([plan](idea_to_integrate_with_immich)).
 
-- **A. Tagging window** `tools/tag_photos.py`, Photos tab → `face_tags.csv` ✅ (2026-11-30, `c69defc`)
-- **B. Persons tab** → `persons.csv` (`person_id,fullname,first_name,last_name,birth_date`) ✅ (2026-11-30, `4bbef81`).
+Done, with the CSV storage of 0014/0015 (the window and its rules are reused in E):
+- **A. Tagging window** `tools/tag_photos.py`, Photos tab → `face_tags.csv` ✅ (2026-11-30, `86965bc`)
+- **B. Persons tab** → `persons.csv` ✅ (2026-11-30, `dcdb416`).
   Test data: `data/test/face_tags.csv` (7 photos tagged), `data/test/persons.csv` (10 persons, all with birth dates).
-- **C. `tools/build_faces.py`** + `tools/build_faces.md` ⬜ — proposal, waiting for OK:
-  `.venv\Scripts\python tools\build_faces.py --out data\test`; reads `face_tags.csv` + `persons.csv`
-  (names matched ignoring case), rewrites `faces.csv` (`face_id,accessories,person_of_interest`),
-  `detected_in.csv` (`identified_by_model` = `manual`), `of_person.csv` (`matching_date` = run date);
-  `face_id` = SHA-256 of `photo_id/person_id`; unknown name → stop, write nothing, line number only;
-  counts only in the terminal; scanner's `faces.csv` template updated.
-- **D. `load.cypher`** ⬜: Person `fullname`; `birth_date` with `date()`; drop `age_in_photo` from the
-  Face load; AGGREGATE: `age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.
-- **E. Test load + checks** ⬜ in `neo4j-test`; new checks in `check_test_load.cypher`; README.
+
+Dropped: `tools/build_faces.py` (conversion script of the first plan), replaced by ADR 0016.
+
+Revised order: model first, then test data in the graph, then the tool on top of it.
+- **C. `load.cypher`, `restore_tags.cypher`, scanner** ⬜
+  - Move the Person, Face, `DETECTED_IN`, `OF_PERSON` loads to `neo4j_scripts/restore_tags.cypher`.
+  - Person `fullname`; `birth_date` and `OF_PERSON.matching_date` with `date()`; no `age_in_photo` in the Face load.
+  - `load.cypher` AGGREGATE: `Face.age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.
+  - Scanner stops creating `persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; `--verify` updated.
+- **D. Test seed** ⬜: one-time conversion of `data/test/face_tags.csv` + `persons.csv` into
+  `data/test/tags_backup/` (`persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; 19 Faces);
+  restore into `neo4j-test`; checks in `check_test_load.cypher`. No real tags exist yet, so no real conversion is needed.
+- **E. `tag_photos.py` on the graph** ⬜: `--folder`, `--db test|real` (+ `--source-ref` for tests); location found
+  via `source_ref`; rows for scanned / not scanned / changed-since-scan; Save in one transaction (Persons, Faces,
+  deletes of `manual` Faces, recomputed `person_count` and `age_in_photo`); backup export after Save.
+  Adds the `neo4j` driver to `requirements.txt`.
+- **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
+  `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
+- **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
+  locations; runs scan → verify → load; counts only.
+- **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
+  (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
