@@ -184,6 +184,21 @@ duplicates, Photos by date and place, and (after Step 6) people and faces.
   ```
   [`check_test_load.cypher`](neo4j_scripts/check_test_load.cypher) is read-only and lists the
   expected value of each check, with comments explaining the Cypher.
+- **Test tags (Persons and Faces):** tags live only in the graph
+  ([ADR 0016](docs/adr/0016-graph-is-source-of-truth-for-tags.md)), so the test tags are a committed
+  backup folder, `data/test/tags_fixture/` (10 persons, 18 faces on 7 of the 8 test photos), restored
+  with [`restore_tags.cypher`](neo4j_scripts/restore_tags.cypher). Run it **after** the load above
+  (Faces need the Photos), then the checks:
+  ```powershell
+  $auth = 'export NEO4J_USERNAME="${NEO4J_AUTH%%/*}" NEO4J_PASSWORD="${NEO4J_AUTH#*/}"'
+  docker exec photo_project_graph_test sh -c "$auth; cypher-shell -f /scripts/restore_tags.cypher --param `"file_path_root => 'file:///test/tags_fixture/'`""
+  docker exec photo_project_graph_test sh -c "$auth; cypher-shell --format plain -f /scripts/check_test_restore.cypher"
+  ```
+  [`check_test_restore.cypher`](neo4j_scripts/check_test_restore.cypher) checks the counts, date
+  types, `person_count`, every `age_in_photo` (worked out by hand), and that names differing only in
+  upper/lower case are one person. Its results must be the same after restoring a second time and
+  after re-running `load.cypher` (tags survive a re-load). After a restore, `check_test_load.cypher`
+  also shows Face 18 and Person 10.
 
 ## License
 

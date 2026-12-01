@@ -5,16 +5,17 @@
 // of the normal workflow: use it only to
 //   - rebuild after losing the database: empty database -> scan + load.cypher for every location
 //     -> this script with the chosen backup folder;
-//   - load the committed test seed into neo4j-test.
+//   - load the committed test tags fixture (data/test/tags_fixture/) into neo4j-test;
+//     then check with check_test_restore.cypher.
 //
 // Run it AFTER load.cypher: DETECTED_IN needs the Photo nodes to exist.
 // Restoring into a database that already has Persons/Faces only adds and updates (MERGE);
 // it never removes what was added after the backup.
 //
 // file_path_root = the backup folder, passed at run time (ADR 0007), e.g.
-//   cypher-shell: --param "file_path_root => 'file:///test/tags_seed/'"
+//   cypher-shell: --param "file_path_root => 'file:///test/tags_fixture/'"
 //                 --param "file_path_root => 'file:///real/tags_backup/20261201T143000Z/'"
-//   Neo4j Browser: run  :param file_path_root => 'file:///test/tags_seed/'  first.
+//   Neo4j Browser: run  :param file_path_root => 'file:///test/tags_fixture/'  first.
 //
 // Model (labels, properties, constraints) is defined in load.cypher (ADR 0002); this script uses
 // only what is defined there.

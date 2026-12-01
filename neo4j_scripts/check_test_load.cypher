@@ -28,6 +28,7 @@
 // labels(n) returns the list of labels of n; [0] takes the first one.
 // https://neo4j.com/docs/cypher-manual/current/functions/list/#functions-labels
 // Expected: File 9, Photo 8, StorageLocation 1. No other labels (the hand-made CSVs are empty).
+// After restore_tags.cypher (Step 6D) also Face 18 and Person 10: checked in check_test_restore.cypher.
 MATCH (n)
 RETURN 'a nodes' AS chk, labels(n)[0] AS label, count(*) AS n
 ORDER BY label;

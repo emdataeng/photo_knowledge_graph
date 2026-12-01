@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6D — test seed (plan below).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6E — `tag_photos.py` on the graph (plan below, details to propose).
 
 ## Steps
 
@@ -150,9 +150,14 @@ Revised order: model first, then test data in the graph, then the tool on top of
   - Person `fullname`; `birth_date` and `OF_PERSON.matching_date` with `date()`; no `age_in_photo` in the Face load.
   - `load.cypher` AGGREGATE: `Face.age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.
   - Scanner stops creating `persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; `--verify` updated.
-- **D. Test seed** ⬜: one-time conversion of `data/test/face_tags.csv` + `persons.csv` into
-  `data/test/tags_seed/` (`persons.csv`, `faces.csv`, `detected_in.csv`, `of_person.csv`; 19 Faces; ADR 0017);
-  restore into `neo4j-test`; checks in `check_test_load.cypher`. No real tags exist yet, so no real conversion is needed.
+- **D. Test tags fixture** ✅ (2026-12-01): one-time conversion of `data/test/face_tags.csv` + `persons.csv`
+  into `data/test/tags_fixture/` (`persons.csv` 10, `faces.csv` / `detected_in.csv` / `of_person.csv` 18 each;
+  named "fixture" like `tests/fixtures/`, instead of "seed" in ADR 0017). Documented in `tests/fixtures/README.md`
+  and the README "Testing" section. Checks in new `neo4j_scripts/check_test_restore.cypher` (counts, orphans,
+  date types, `manual`, `person_count`, all 18 ages incl. birthday-not-reached and no-date cases, case-insensitive names).
+  Results in `neo4j-test`: all as expected; identical after a second restore and after re-running `load.cypher`
+  (tags survive a re-load); `check_test_load.cypher` unchanged apart from Face 18 / Person 10.
+  No real tags exist yet, so no real conversion is needed.
 - **E. `tag_photos.py` on the graph** ⬜: `--folder`, `--db test|real` (+ `--source-ref` for tests); location found
   via `source_ref`; rows for scanned / not scanned / changed-since-scan; Save in one transaction (Persons, Faces,
   deletes of `manual` Faces, recomputed `person_count` and `age_in_photo`); dated backup after Save,

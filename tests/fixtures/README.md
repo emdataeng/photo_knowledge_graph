@@ -30,6 +30,29 @@ version may change them.
 
 **Expected totals:** 9 Files, 8 Photos.
 
+## Test tags: `data/test/tags_fixture/`
+
+Persons and Faces for these photos, in the backup format read by `neo4j_scripts/restore_tags.cypher`
+([ADR 0016](../../docs/adr/0016-graph-is-source-of-truth-for-tags.md),
+[ADR 0017](../../docs/adr/0017-dated-tag-backups.md)). Synthetic names, fake birth dates.
+
+| File | Rows | Content |
+|---|---|---|
+| `persons.csv` | 10 | `p0001`–`p0010`, all with a birth date |
+| `faces.csv` | 18 | `face_id` = SHA-256 of `photo_id/person_id`; `accessories` empty, `person_of_interest` false |
+| `detected_in.csv` | 18 | `identified_by_model` = `manual` |
+| `of_person.csv` | 18 | `matching_date` = 2026-11-30 (fixed) |
+
+Cases covered: one person in several photos; names typed with different upper/lower case
+(`Brother finger` / `brother finger`) that must be one person; a tagged photo without a date
+(`no_exif.jpg`: ages must be null); birthdays not yet reached in the photo's year; the re-saved copy
+`city_2021_resaved.jpg` is not tagged (person_count 0). Expected values per check, including every
+age: [`neo4j_scripts/check_test_restore.cypher`](../../neo4j_scripts/check_test_restore.cypher).
+
+Made once (Step 6D) from the CSVs of the first version of `tools/tag_photos.py`; since then these
+files are the test data themselves. Edit them by hand if a test case is added, and update the
+expected values in `check_test_restore.cypher`.
+
 ## EXIF details
 
 - Date: `DateTimeOriginal` (EXIF format `YYYY:MM:DD HH:MM:SS`, no timezone) → ISO 8601 `YYYY-MM-DDTHH:MM:SS`.
