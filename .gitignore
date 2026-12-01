@@ -9,6 +9,8 @@ data/*
 # scanner by-products: log changes every run, .tmp/ only exists during a scan
 data/test/scan_errors.log
 data/test/.tmp/
+# tag backups written by tools/tag_photos.py change on every Save (ADR 0017); the committed test tags are tags_fixture/
+data/test/tags_backup/
 
 # Python clutter
 __pycache__/

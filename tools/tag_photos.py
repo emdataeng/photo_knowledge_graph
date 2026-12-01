@@ -14,6 +14,8 @@ Test example (the fixtures are scanned with source_ref "test:fixtures", not a dr
 - Persons tab: every Person in the graph; edit first/last name and birth date. ADR 0015.
 - Save (button or Ctrl+S) writes all changes in ONE transaction: all or nothing. New person_ids come from a
   counter in the graph, so a deleted person_id is never reused (ADR 0018).
+- After each Save all tags are backed up to data\\<db>\\tags_backup\\<UTC time>\\ (five CSVs that
+  restore_tags.cypher reads); unchanged backups are skipped, the last 30 are kept (ADR 0017).
 
 The Cypher queries are in neo4j_scripts/tag_photos/ (one query per file, ADR 0016).
 Full documentation: tools/tag_photos.md.
@@ -22,11 +24,14 @@ Privacy: everything runs locally. The terminal shows counts only, never paths or
 
 import argparse
 import copy
+import csv
 import hashlib
+import os
 import re
+import shutil
 import sys
 import tkinter as tk
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tkinter import messagebox, ttk
 
@@ -43,7 +48,13 @@ from scan_photos import detect_source_ref, find_images, make_file_id  # noqa: E4
 QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
 QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter",
                "save_counter", "save_persons", "delete_faces", "save_faces", "delete_persons",
-               "recompute_person_count", "recompute_ages"]
+               "recompute_person_count", "recompute_ages",
+               "export_persons", "export_faces", "export_detected_in", "export_of_person", "export_counters"]
+# Backup after Save (ADR 0017, 0018): data\<db>\tags_backup\<UTC time>\<table>.csv, the files restore_tags.cypher reads.
+BACKUP_TABLES = ["persons", "faces", "detected_in", "of_person", "counters"]
+BACKUP_KEEP = 30
+BACKUP_TIME_FORMAT = "%Y%m%dT%H%M%SZ"  # same format as scan_id (ADR 0012)
+BACKUP_NAME = re.compile(r"^\d{8}T\d{6}Z$")  # only folders named like this are backups (counted, pruned)
 DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688
     "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real"},
     "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test"},
@@ -452,18 +463,105 @@ def save_changes(driver, queries, ch):
 
 
 # ---------------------------------------------------------------------------
+# Backup after Save: dated folders, unchanged skipped, last 30 kept (ADR 0017)
+# ---------------------------------------------------------------------------
+def backup_root(db):
+    return PROJECT_ROOT / "data" / db / "tags_backup"
+
+
+def export_tags(driver, queries):
+    """All tags as {table: (header, rows)}, read in ONE read transaction so the five files fit together.
+    https://neo4j.com/docs/python-manual/current/transactions/"""
+
+    def work(tx):
+        tables = {}
+        for name in BACKUP_TABLES:
+            result = tx.run(queries[f"export_{name}"])
+            tables[name] = (result.keys(), [list(r.values()) for r in result])
+        return tables
+
+    with driver.session(database=DATABASE_NAME) as session:
+        return session.execute_read(work)
+
+
+def write_csv(path, header, rows):
+    """UTF-8 without BOM, '\\n' line endings; None becomes an empty cell. https://docs.python.org/3/library/csv.html"""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def file_sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def list_backups(root):
+    """Backup folders, oldest first (the names are UTC times, so name order = time order)."""
+    if not root.is_dir():
+        return []
+    return sorted((d for d in root.iterdir() if d.is_dir() and BACKUP_NAME.match(d.name)), key=lambda d: d.name)
+
+
+def same_backup(a, b):
+    files = [f"{name}.csv" for name in BACKUP_TABLES]
+    return all((b / f).is_file() and file_sha256(a / f) == file_sha256(b / f) for f in files)
+
+
+def write_backup(root, tables, now=None):
+    """Write the tables as a new backup folder. Returns (folder name, or None when identical to the newest
+    backup; names of the old folders deleted). Written to .tmp\\ first, then renamed: a folder with a time
+    name is always complete. Old folders are deleted only after the new one exists."""
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / ".tmp"
+    if tmp.exists():  # left over by a run that crashed
+        shutil.rmtree(tmp)  # https://docs.python.org/3/library/shutil.html#shutil.rmtree
+    tmp.mkdir()
+    for name in BACKUP_TABLES:
+        write_csv(tmp / f"{name}.csv", *tables[name])
+    backups = list_backups(root)
+    if backups and same_backup(tmp, backups[-1]):
+        shutil.rmtree(tmp)
+        return None, []
+    stamp = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+    if backups and stamp.strftime(BACKUP_TIME_FORMAT) <= backups[-1].name:  # same second, or clock went back
+        stamp = datetime.strptime(backups[-1].name, BACKUP_TIME_FORMAT) + timedelta(seconds=1)
+    final = root / stamp.strftime(BACKUP_TIME_FORMAT)
+    os.replace(tmp, final)  # https://docs.python.org/3/library/os.html#os.replace
+    removed = []
+    for old in list_backups(root)[:-BACKUP_KEEP]:
+        shutil.rmtree(old)
+        removed.append(old.name)
+    return final.name, removed
+
+
+def backup_tags(driver, queries, root):
+    """Export + write; prints the folder name and row counts only. Returns what write_backup returns."""
+    tables = export_tags(driver, queries)
+    name, removed = write_backup(root, tables)
+    counts = ", ".join(f"{t} {len(tables[t][1])}" for t in BACKUP_TABLES)
+    print(f"Backup {name}: {counts}" if name else f"Backup unchanged, not written ({counts}).")
+    if removed:
+        print(f"Old backups deleted (keeping {BACKUP_KEEP}): {len(removed)}")
+    return name, removed
+
+
+# ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
 class TagApp:
-    def __init__(self, root, folder, db, location_text, session, save_fn, reload_fn):
-        """save_fn(changes) writes to the graph; reload_fn() returns a fresh TagSession read from the graph."""
+    def __init__(self, root, folder, db, location_text, session, save_fn, reload_fn, backup_fn):
+        """save_fn(changes) writes to the graph; reload_fn() returns a fresh TagSession read from the graph;
+        backup_fn() writes the backup after a Save and returns (folder name or None if unchanged, deleted)."""
         self.root = root
         self.db = db
         self.location_text = location_text
         self.s = session
         self.save_fn = save_fn
         self.reload_fn = reload_fn
+        self.backup_fn = backup_fn
         self.saved_once = False
+        self.backup_text = ""
         self.current = None               # row id shown on the right
         self.current_person = None        # person_id in the Persons editor
         self.pil_image = None
@@ -746,8 +844,20 @@ class TagApp:
                                                   "are still in the window.")
             return False
         self.saved_once = True
+        self.backup_text = self.run_backup()
         self.reload_after_save()
         return True
+
+    def run_backup(self):
+        """Backup after a Save (ADR 0017). The Save is already committed: a failed backup cannot undo it."""
+        try:
+            name, _ = self.backup_fn()
+        except (Neo4jError, ServiceUnavailable, OSError) as e:
+            messagebox.showwarning("Backup failed",
+                                   f"Your changes ARE saved in the {self.db} database, but the backup after "
+                                   f"Save failed ({type(e).__name__}: {e}).\n\nThe next Save tries again.")
+            return "backup FAILED"
+        return f"backup {name}" if name else "backup unchanged"
 
     def reload_after_save(self):
         """Show exactly what is now in the graph; keep the selected photo and person when they still exist."""
@@ -783,7 +893,8 @@ class TagApp:
         grey = sum(1 for r in rows if r["kind"] != "photo")
         tagged = sum(1 for pids in self.s.tags.values() if pids)
         no_birth = sum(1 for p in self.s.persons.values() if not p["birth_date"])
-        state = "unsaved changes" if self.s.is_dirty() else ("saved" if self.saved_once else "no changes")
+        state = ("unsaved changes" if self.s.is_dirty()
+                 else f"saved, {self.backup_text}" if self.saved_once else "no changes")
         self.status.set(f"{photos} photos, {tagged} tagged, {grey} greyed out  |  {len(self.s.persons)} persons, "
                         f"{no_birth} without birth date  |  {self.db} database  |  {state}")
 
@@ -841,7 +952,8 @@ def main(argv=None):
         root = tk.Tk()
         TagApp(root, folder, args.db, location_text, session,
                save_fn=lambda changes: save_changes(driver, queries, changes),
-               reload_fn=lambda: open_folder(driver, queries, folder, args.source_ref)[0])
+               reload_fn=lambda: open_folder(driver, queries, folder, args.source_ref)[0],
+               backup_fn=lambda: backup_tags(driver, queries, backup_root(args.db)))
         root.mainloop()
     finally:
         driver.close()

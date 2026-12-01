@@ -200,6 +200,15 @@ duplicates, Photos by date and place, and (after Step 6) people and faces.
   upper/lower case are one person. Its results must be the same after restoring a second time and
   after re-running `load.cypher` (tags survive a re-load). After a restore, `check_test_load.cypher`
   also shows Face 18 and Person 10.
+- **Tag backups:** after each Save, `tools/tag_photos.py --db test` writes a backup folder
+  `data\test\tags_backup\<UTC time>\` (same five files as `tags_fixture/`; not committed;
+  [ADR 0017](docs/adr/0017-dated-tag-backups.md)). Restoring one uses the same command with that folder:
+  ```powershell
+  docker exec photo_project_graph_test sh -c "$auth; cypher-shell -f /scripts/restore_tags.cypher --param `"file_path_root => 'file:///test/tags_backup/20261201T143000Z/'`""
+  ```
+  A restore only adds and updates; to get exactly the backup's state, first delete all Person, Face and
+  Counter nodes (`MATCH (n) WHERE n:Person OR n:Face OR n:Counter DETACH DELETE n` in the test browser,
+  port 7475). Backing up the fixture state gives files with the same rows as `tags_fixture/`.
 
 ## License
 

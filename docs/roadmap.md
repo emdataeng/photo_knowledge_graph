@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6E3 — backups after Save (E1, E2 done; plan below).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6E4 — committed test script + manual test (E1–E3 done; plan below).
 
 ## Steps
 
@@ -179,7 +179,18 @@ Revised order: model first, then test data in the graph, then the tool on top of
     rename, birth date → ages in all photos, empty birth date, untag + delete in one Save, next ID `p0012`
     (not reused), two windows creating a person / removing the same tag → second Save cancelled, graph unchanged.
     Restore with counter 50 keeps 50. Window Save smoke test OK. Reset to fixture: `check_test_restore` as in 6D + Counter 10.
-  - **E3 backups** ⬜ (five files, with `counters.csv`) · **E4 test script + manual test** ⬜
+  - **E3 backups** ✅ (2026-12-01): after each Save, `data\<db>\tags_backup\<UTC yyyymmddThhmmssZ>\` with
+    five CSVs (`persons`, `faces`, `detected_in`, `of_person`, `counters`), columns as read by `restore_tags.cypher`.
+    Five `export_*.cypher` queries (sorted, `manual` Faces only) in one read transaction; written to `.tmp\`,
+    then renamed; skipped when identical to the newest (SHA-256); last 30 time-named folders kept;
+    same second / clock back → one second after the newest. A failed backup does not undo the Save
+    (warning + status "backup FAILED"). `data/test/tags_backup/` in `.gitignore`; README "Testing" shows a restore.
+    Headless test on `neo4j-test` (33 checks, all pass): fixture backup = fixture files (same rows, no BOM, LF);
+    unchanged skipped; wipe + restore from the backup → `check_test_restore` identical; Save → new backup
+    (19 faces, counter 11); 31 writes → 30 kept, other folders untouched; leftover `.tmp` cleaned; failed
+    write → nothing deleted; window Save → status shows the backup, failing backup → Save still in graph.
+    Reset to fixture, test backups removed.
+  - **E4 test script + manual test** ⬜
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
