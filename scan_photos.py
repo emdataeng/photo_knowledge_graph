@@ -47,11 +47,9 @@ SCAN_CSVS = {
 }
 
 # Hand-made CSVs: created header-only if missing, never overwritten.
+# Not here: persons, faces, detected_in, of_person. Persons and Faces live in the graph
+# (tools/tag_photos.py) and load.cypher does not read them (ADR 0016).
 HAND_MADE_CSVS = {
-    "persons.csv": ["person_id", "fullname", "first_name", "last_name", "birth_date"],  # ADR 0015
-    "faces.csv": ["face_id", "accessories", "age_in_photo", "person_of_interest"],
-    "detected_in.csv": ["face_id", "photo_id", "identified_by_model"],
-    "of_person.csv": ["face_id", "person_id", "matching_date"],
     "events.csv": ["event_id", "event_name", "description"],
     "alerts.csv": ["alert_id", "severity", "acknowledged", "trigger_date"],
     "suggestions.csv": ["suggestion_id", "created_date", "text", "suggestion_type", "status"],

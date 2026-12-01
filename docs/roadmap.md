@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6C (revised plan below, [ADR 0016](adr/0016-graph-is-source-of-truth-for-tags.md) accepted).
+**Last updated:** 2026-12-01 · **Resume at:** Step 6D — test seed (plan below).
 
 ## Steps
 
@@ -57,7 +57,7 @@ Test scan of `tests/fixtures`: 8 files, 7 photos, 0 errors; `--verify` OK; all v
   `STORED_ON.last_date_verified` = scan time.
 - `photos.csv` contains each `photo_id` once.
 - **Overwrite rules:** files, photos, storage_locations, file_of, stored_on are rewritten every scan.
-  All other CSVs the load script reads (persons, faces, detected_in, of_person, events, alerts,
+  All other CSVs the load script reads (events, alerts,
   suggestions, shared_with, part_of, capacity_alert, triggered_by, suggestion_for, referenced_in)
   are created **header-only if missing** and **never overwritten**, so hand-made data survives re-scans.
 - **Privacy:** terminal shows counts only; details (with paths) go to `<out>/scan_errors.log`.
@@ -71,10 +71,10 @@ CSV columns (must match `load.cypher`):
 | storage_locations.csv | storage_id, storage_location_name, storage_location_type, source_ref, scan_id |
 | file_of.csv | file_id, photo_id, scan_id |
 | stored_on.csv | file_id, storage_id, last_date_verified, scan_id |
-| persons.csv | person_id, fullname, first_name, last_name, birth_date (fullname added in Step 6, ADR 0015) |
-| faces.csv | face_id, accessories, age_in_photo, person_of_interest |
-| detected_in.csv | face_id, photo_id, identified_by_model |
-| of_person.csv | face_id, person_id, matching_date |
+| persons.csv | **moved (Step 6C, ADR 0016):** only in tag backups / test seed, read by `restore_tags.cypher`: person_id, fullname, first_name, last_name, birth_date |
+| faces.csv | **moved (Step 6C, ADR 0016):** face_id, accessories, person_of_interest (`age_in_photo` is computed) |
+| detected_in.csv | **moved (Step 6C, ADR 0016):** face_id, photo_id, identified_by_model |
+| of_person.csv | **moved (Step 6C, ADR 0016):** face_id, person_id, matching_date |
 | events.csv | event_id, event_name, description |
 | alerts.csv | alert_id, severity, acknowledged, trigger_date |
 | suggestions.csv | suggestion_id, created_date, text, suggestion_type, status |
@@ -144,7 +144,8 @@ Done, with the CSV storage of 0014/0015 (the window and its rules are reused in 
 Dropped: `tools/build_faces.py` (conversion script of the first plan), replaced by ADR 0016.
 
 Revised order: model first, then test data in the graph, then the tool on top of it.
-- **C. `load.cypher`, `restore_tags.cypher`, scanner** ⬜
+- **C. `load.cypher`, `restore_tags.cypher`, scanner** ✅ (2026-12-01): `--verify` OK; load into `neo4j-test`,
+  all checks as before (File 9, Photo 8, StorageLocation 1, no Person/Face). `restore_tags.cypher` is tested in D.
   - Move the Person, Face, `DETECTED_IN`, `OF_PERSON` loads to `neo4j_scripts/restore_tags.cypher`.
   - Person `fullname`; `birth_date` and `OF_PERSON.matching_date` with `date()`; no `age_in_photo` in the Face load.
   - `load.cypher` AGGREGATE: `Face.age_in_photo = duration.between(birth_date, date(datetime_taken)).years`.

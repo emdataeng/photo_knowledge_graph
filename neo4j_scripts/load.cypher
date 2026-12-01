@@ -7,16 +7,17 @@
 // so it cannot wipe a file_path_root set beforehand.
 // https://neo4j.com/docs/operations-manual/current/cypher-shell/
 // https://neo4j.com/docs/operations-manual/current/configuration/file-locations/
+//
+// No file_1 (persons), file_5 (faces), file_8 (detected_in), file_9 (of_person): Persons and Faces
+// live in the graph, written by tools/tag_photos.py, and are only loaded from CSV by
+// restore_tags.cypher (ADR 0016). This script runs after every scan and must not overwrite them.
+// Their constraints stay below: this file still defines the model (ADR 0002).
 :param file_0 => 'files.csv';
-:param file_1 => 'persons.csv';
 :param file_2 => 'photos.csv';
 :param file_3 => 'storage_locations.csv';
 :param file_4 => 'events.csv';
-:param file_5 => 'faces.csv';
 :param file_6 => 'alerts.csv';
 :param file_7 => 'suggestions.csv';
-:param file_8 => 'detected_in.csv';
-:param file_9 => 'of_person.csv';
 :param file_10 => 'shared_with.csv';
 :param file_11 => 'part_of.csv';
 :param file_12 => 'file_of.csv';
@@ -92,20 +93,6 @@ CALL {
   SET n.`date_time_created` = datetime(row.`date_time_created`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
-LOAD CSV WITH HEADERS FROM ($file_path_root + $file_1) AS row
-WITH row
-WHERE NOT row.`person_id` IN $idsToSkip AND NOT row.`person_id` IS NULL
-CALL {
-  WITH row
-  MERGE (n: `Person` { `person_id`: row.`person_id` })
-  SET n.`person_id` = row.`person_id`
-  // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
-  // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  SET n.`birth_date` = datetime(row.`birth_date`)
-  SET n.`last_name` = row.`last_name`
-  SET n.`first_name` = row.`first_name`
-} IN TRANSACTIONS OF 10000 ROWS;
-
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_2) AS row
 WITH row
 WHERE NOT row.`photo_id` IN $idsToSkip AND NOT row.`photo_id` IS NULL
@@ -145,18 +132,6 @@ CALL {
   SET n.`description` = row.`description`
 } IN TRANSACTIONS OF 10000 ROWS;
 
-LOAD CSV WITH HEADERS FROM ($file_path_root + $file_5) AS row
-WITH row
-WHERE NOT row.`face_id` IN $idsToSkip AND NOT row.`face_id` IS NULL
-CALL {
-  WITH row
-  MERGE (n: `Face` { `face_id`: row.`face_id` })
-  SET n.`face_id` = row.`face_id`
-  SET n.`accessories` = row.`accessories`
-  SET n.`age_in_photo` = toInteger(trim(row.`age_in_photo`))
-  SET n.`person_of_interest` = toLower(trim(row.`person_of_interest`)) IN ['1','true','yes']
-} IN TRANSACTIONS OF 10000 ROWS;
-
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_6) AS row
 WITH row
 WHERE NOT row.`alert_id` IN $idsToSkip AND NOT row.`alert_id` IS NULL
@@ -191,28 +166,6 @@ CALL {
 // -----------------
 //
 // Load relationships in batches, one relationship type at a time. Relationships are created using a MERGE statement, meaning only one relationship of a given type will ever be created between a pair of nodes.
-LOAD CSV WITH HEADERS FROM ($file_path_root + $file_8) AS row
-WITH row 
-CALL {
-  WITH row
-  MATCH (source: `Face` { `face_id`: row.`face_id` })
-  MATCH (target: `Photo` { `photo_id`: row.`photo_id` })
-  MERGE (source)-[r: `DETECTED_IN`]->(target)
-  SET r.`identified_by_model` = row.`identified_by_model`
-} IN TRANSACTIONS OF 10000 ROWS;
-
-LOAD CSV WITH HEADERS FROM ($file_path_root + $file_9) AS row
-WITH row 
-CALL {
-  WITH row
-  MATCH (source: `Face` { `face_id`: row.`face_id` })
-  MATCH (target: `Person` { `person_id`: row.`person_id` })
-  MERGE (source)-[r: `OF_PERSON`]->(target)
-  // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
-  // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
-  SET r.`matching_date` = datetime(row.`matching_date`)
-} IN TRANSACTIONS OF 10000 ROWS;
-
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_10) AS row
 WITH row 
 CALL {
@@ -300,8 +253,19 @@ CALL {
 // Runs after every load. Aggregates are derived from the graph, never loaded from CSV.
 
 // Photo.person_count = number of Faces DETECTED_IN the Photo
+// (same statement in restore_tags.cypher: keep both in sync)
 MATCH (p: `Photo`)
 SET p.`person_count` = COUNT { (: `Face`)-[: `DETECTED_IN`]->(p) };
+
+// Face.age_in_photo = whole years between the person's birth date and the day the photo was taken
+// (ADR 0015). null when either date is missing. Recomputed here because a scan can add the date
+// taken of a photo that was tagged before.
+// https://neo4j.com/docs/cypher-manual/current/functions/temporal/duration/#functions-duration-between
+// (same statement in restore_tags.cypher: keep both in sync)
+MATCH (f: `Face`)
+OPTIONAL MATCH (f)-[: `DETECTED_IN`]->(ph: `Photo`)
+OPTIONAL MATCH (f)-[: `OF_PERSON`]->(pe: `Person`)
+SET f.`age_in_photo` = duration.between(pe.`birth_date`, date(ph.`datetime_taken`)).years;
 
 // StorageLocation: file_count, photo_count, percentages (2 decimals), last_updated
 MATCH (ap: `Photo`)
