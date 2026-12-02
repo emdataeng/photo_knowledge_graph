@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-01 · **Resume at:** Step 6E4 manual test (`tests/manual_tag_photos.md`, by the user), then 6F scoped scan (plan below).
+**Last updated:** 2026-12-02 · **Resume at:** Step 6F scoped scan (plan below).
 
 ## Steps
 
@@ -190,12 +190,17 @@ Revised order: model first, then test data in the graph, then the tool on top of
     (19 faces, counter 11); 31 writes → 30 kept, other folders untouched; leftover `.tmp` cleaned; failed
     write → nothing deleted; window Save → status shows the backup, failing backup → Save still in graph.
     Reset to fixture, test backups removed.
-  - **E4 test script + manual test** ✅ script (2026-12-01), manual test ⬜ (by the user):
+  - **E4 test script + manual test** ✅ (script 2026-12-01, manual test by the user 2026-12-02):
     `tests/check_tag_photos.py` (E1–E3 checks as one script, 101 checks, all pass): refuses unless the
     graph holds only `test:fixtures` with File 9 / Photo 8 (refusal checked); resets the tags at start and
     end (also after an error); backups in `data/test/tags_backup_check/` (gitignored, deleted at the end).
     README "Testing" documents it. Manual checklist `tests/manual_tag_photos.md` (window, picture,
     tagging, Persons tab, closing, two windows, greyed-out files, database stopped).
+    Fixes from the manual test (`4b6315b`): selecting another person after a refused edit puts the
+    previous values back with a message (Save and closing still stop on it); the selection stays on
+    the clicked person after a valid edit; first name required, last name may be empty, and an empty
+    last name is saved as no property, as a restore does (ADR 0015 updated); checklist 3.1/3.3/3.4 and
+    the test script updated to match (5 more checks).
 - **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
   `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
