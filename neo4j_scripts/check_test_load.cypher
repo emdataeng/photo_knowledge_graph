@@ -144,3 +144,18 @@ MATCH (s:StorageLocation)
 RETURN 'j scans' AS chk, s.last_scan_id, s.last_scan_scope,
        s.last_full_scan_id = s.last_scan_id AS last_is_full, s.first_scan_id IS NOT NULL AS has_first,
        valueType(s.last_scan_date) AS date_type;
+
+
+// k) Incremental scan and clean-up marks (ADR 0021, docs/cleaning-up.md)
+// ----------------------------------------------------------------------
+// Every File has its modification time (the scanner compares it to skip unchanged files), and points to
+// exactly one Photo. In the fixture state nothing is missing and nothing was replaced.
+// COUNT { } counts pattern matches: https://neo4j.com/docs/cypher-manual/current/subqueries/count/
+// Expected: no_modified 0, modified_type ZONED DATETIME NOT NULL, not_one_file_of 0, missing 0, replaces 0.
+MATCH (f:File)
+WITH sum(CASE WHEN f.modified IS NULL THEN 1 ELSE 0 END) AS no_modified,
+     collect(DISTINCT valueType(f.modified)) AS modified_types,
+     sum(CASE WHEN COUNT { (f)-[:FILE_OF]->() } <> 1 THEN 1 ELSE 0 END) AS not_one_file_of
+RETURN 'k incremental' AS chk, no_modified, modified_types, not_one_file_of,
+       COUNT { ()-[r:STORED_ON]->() WHERE r.missing_since_scan_id IS NOT NULL } AS missing,
+       COUNT { ()-[:REPLACES]->() } AS replaces;

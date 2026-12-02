@@ -28,3 +28,4 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 | [0018](0018-person-id-counter.md) | A counter node so a `person_id` is never reused | Accepted |
 | [0019](0019-scoped-scan.md) | Scoped scan: `--scope`, recorded in manifest and registry, no scan history in the graph yet | Accepted (registry column and "missing" rule replaced by 0020) |
 | [0020](0020-scanner-reads-locations-from-graph.md) | The scanner reads locations from the graph; scan facts on the StorageLocation; registry removed | Accepted |
+| [0021](0021-incremental-scan.md) | Incremental scan; missing Files marked; new content linked with `REPLACES` | Accepted |

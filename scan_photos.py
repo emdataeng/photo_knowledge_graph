@@ -12,13 +12,19 @@ Verify a scan before loading it (no database needed):
 (with subfolders); paths stay relative to --source, so file_ids are the same as in a whole scan.
 
 --db is the database the scan will be loaded into. Before scanning, the scanner reads its
-StorageLocation nodes for the location-name check (ADR 0010, 0020); if it cannot be reached,
-nothing is written.
+StorageLocation nodes for the location-name check (ADR 0010, 0020) and the Files of this location
+inside the scope (ADR 0021); if it cannot be reached, nothing is written.
+
+Incremental (ADR 0021): a file with the same path, size and modification time as its File in the graph
+is not read again; its sha256 comes from the graph. Add --full to read every file.
+Files of the scope that are no longer on disk are counted as missing (load.cypher marks them), and a
+file whose content changed is counted (load.cypher links new and old Photo with REPLACES).
+Both give a warning pointing to docs/cleaning-up.md.
 
 Privacy: the terminal shows counts and file names of the CSVs only. Per-file details go to
 <out>/scan_errors.log, with paths relative to --source. Absolute paths are never written.
 
-Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019, 0020.
+Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019, 0020, 0021.
 """
 
 import argparse
@@ -31,7 +37,7 @@ import re
 import secrets
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PIL import ExifTags, Image
@@ -46,7 +52,8 @@ CHUNK_SIZE = 1024 * 1024  # 1 MB
 
 # Scan-owned CSVs: rewritten on every scan, every row carries the scan_id (ADR 0012).
 SCAN_CSVS = {
-    "files.csv": ["file_id", "path", "file_name", "sha256", "size_bytes", "date_time_created", "scan_id"],
+    "files.csv": ["file_id", "path", "file_name", "sha256", "size_bytes", "date_time_created", "modified",
+                  "scan_id"],
     "photos.csv": ["photo_id", "datetime_taken", "latitude", "longitude", "scan_id"],
     "storage_locations.csv": ["storage_id", "storage_location_name", "storage_location_type",
                               "source_ref", "scan_scope", "scan_date", "scan_id"],
@@ -70,7 +77,9 @@ HAND_MADE_CSVS = {
 }
 
 WHOLE = "."  # scope of a scan of the whole location (ADR 0019)
-READ_LOCATIONS = Path(__file__).resolve().parent / "neo4j_scripts" / "scan_photos" / "read_locations.cypher"
+QUERY_DIR = Path(__file__).resolve().parent / "neo4j_scripts" / "scan_photos"
+CLEANUP_DOC = "docs/cleaning-up.md"
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MANIFEST = "scan_manifest.json"
 LOG = "scan_errors.log"
 TMP_DIR = ".tmp"
@@ -132,17 +141,21 @@ def detect_source_ref(source):
     return f"vol:{value >> 16:04X}-{value & 0xFFFF:04X}:{folder}"
 
 
-def read_graph_locations(db):
-    """All StorageLocations in the graph of --db: [{storage_id, name, source_ref}] (ADR 0020).
+def read_graph(db, storage_id, scope):
+    """From the graph of --db: all StorageLocations [{storage_id, name, source_ref}] (ADR 0020), and the
+    Files of this location inside the scope {path: {size_bytes, sha256, modified_us}} (ADR 0021).
     Raises ConnectionError (or ValueError for .env problems) with a message without paths."""
     from graph_db import connect, run_read  # here, so --verify works without the driver or a database
 
-    query = READ_LOCATIONS.read_text(encoding="utf-8")
+    read_locations = (QUERY_DIR / "read_locations.cypher").read_text(encoding="utf-8")
+    read_files = (QUERY_DIR / "read_files.cypher").read_text(encoding="utf-8")
     driver = connect(db)
     try:
-        return run_read(driver, query)
+        locations = run_read(driver, read_locations)
+        files = {r["path"]: r for r in run_read(driver, read_files, storage_id=storage_id, scope=scope)}
     finally:
         driver.close()
+    return locations, files
 
 
 def check_source_ref(locations, storage_id, name, source_ref):
@@ -212,11 +225,23 @@ def find_images(source, scope=WHOLE):
     return sorted(found, key=lambda p: p.relative_to(source).as_posix().lower())
 
 
-def created_time(path):
-    """File system creation time, ISO 8601 with local offset (st_birthtime: Python 3.12+ on Windows)."""
-    st = path.stat()
+def created_time(st):
+    """File system creation time from a stat result, ISO 8601 with local offset
+    (st_birthtime: Python 3.12+ on Windows)."""
     ts = getattr(st, "st_birthtime", st.st_ctime)
     return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+def modified_us(st):
+    """Last modification time from a stat result, as whole microseconds since 1970 UTC (ADR 0021).
+    st_mtime_ns is exact; microseconds is what Neo4j's datetime().microsecond gives back.
+    https://docs.python.org/3/library/os.html#os.stat_result.st_mtime_ns"""
+    return st.st_mtime_ns // 1000
+
+
+def us_to_iso(us):
+    """Microseconds since 1970 UTC -> '2026-12-02T20:29:58.123456+00:00' (exact, no float rounding)."""
+    return (EPOCH + timedelta(microseconds=us)).isoformat(timespec="microseconds")
 
 
 def _clean(value):
@@ -323,7 +348,7 @@ def scan(args):
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     try:  # before anything is written: no graph, no scan (ADR 0020)
-        graph_locations = read_graph_locations(args.db)
+        graph_locations, graph_files = read_graph(args.db, storage_id, scope)
     except (ConnectionError, ValueError) as e:
         print(f"ERROR: {e}. Nothing was scanned or written.", file=sys.stderr)
         return 2
@@ -335,34 +360,64 @@ def scan(args):
     source_ref = args.source_ref if args.source_ref is not None else detect_source_ref(source)
 
     warnings = check_source_ref(graph_locations, storage_id, args.location_name, source_ref)
-    log_lines = [f"scan_id {scan_id}  location {storage_id}  scope {scope}  started {scan_time}"]
-    log_lines += [f"WARNING {w}" for w in warnings]
+    log_lines = [f"scan_id {scan_id}  location {storage_id}  scope {scope}  full {args.full}  "
+                 f"started {scan_time}"]
 
     files, photos, file_of, stored_on = [], {}, [], []
-    errors = unreadable = 0
+    errors = unreadable = read = unchanged = 0
+    new_content, seen = [], set()
     for path in find_images(source, scope):
         rel = path.relative_to(source).as_posix()
+        known = graph_files.get(rel)
         try:
-            digest = sha256_of(path)
-            size = path.stat().st_size
-            created = created_time(path)
+            st = path.stat()
+            mtime = modified_us(st)
+            created = created_time(st)
+            # Unchanged (ADR 0021): same path, size and modification time as in the graph -> not read again.
+            same = (not args.full and known is not None and known["modified_us"] is not None
+                    and known["size_bytes"] == st.st_size and known["modified_us"] == mtime)
+            digest = known["sha256"] if same else sha256_of(path)
         except OSError as e:
-            errors += 1
+            errors += 1  # not in the CSVs: the load marks a known File missing (docs/cleaning-up.md)
             log_lines.append(f"ERROR {rel}: cannot read file ({type(e).__name__})")
             continue
+        seen.add(rel)
+        if same:
+            unchanged += 1
+        else:
+            read += 1
+            if known is not None and known["sha256"] and known["sha256"] != digest:
+                new_content.append(rel)  # load.cypher: (new Photo)-[:REPLACES]->(old Photo)
         file_id = make_file_id(storage_id, rel)
         files.append({"file_id": file_id, "path": rel, "file_name": path.name, "sha256": digest,
-                      "size_bytes": size, "date_time_created": created, "scan_id": scan_id})
+                      "size_bytes": st.st_size, "date_time_created": created, "modified": us_to_iso(mtime),
+                      "scan_id": scan_id})
         file_of.append({"file_id": file_id, "photo_id": digest, "scan_id": scan_id})
         stored_on.append({"file_id": file_id, "storage_id": storage_id,
                           "last_date_verified": scan_time, "scan_id": scan_id})
-        if digest not in photos:  # each Photo once; exact copies share the same EXIF
+        # Each Photo once; exact copies share the same EXIF. An unchanged file's Photo is already in the graph.
+        if not same and digest not in photos:
             taken, lat, lon, problem = read_exif(path)
             if problem:
                 unreadable += 1
                 log_lines.append(f"NOTE {rel}: {problem}; EXIF fields left empty")
             photos[digest] = {"photo_id": digest, "datetime_taken": taken, "latitude": lat,
                               "longitude": lon, "scan_id": scan_id}
+
+    missing = sorted(p for p in graph_files if p not in seen)
+    log_lines += [f"NEW CONTENT {rel}: old Photo kept, linked with REPLACES" for rel in new_content]
+    log_lines += [f"MISSING {rel}: not found; marked missing in the graph when loaded" for rel in missing]
+    advice = "\n         A clean-up is recommended: see " + CLEANUP_DOC + ', section "{}".'
+    if new_content:
+        n = len(new_content)
+        text = ("1 file has new content; its old photo is kept" if n == 1 else
+                f"{n} files have new content; their old photos are kept")
+        warnings.append(text + " and linked with REPLACES." + advice.format("Photos with new content"))
+    if missing:
+        n = len(missing)
+        text = ("1 file was not found; it will be" if n == 1 else f"{n} files were not found; they will be")
+        warnings.append(text + " marked missing in the graph when loaded." + advice.format("Missing files"))
+    log_lines[1:1] = [f"WARNING {w}" for w in warnings]
 
     locations = [{"storage_id": storage_id, "storage_location_name": args.location_name,
                   "storage_location_type": args.location_type, "source_ref": source_ref,
@@ -395,14 +450,16 @@ def scan(args):
 
     created = [n for n, h in HAND_MADE_CSVS.items() if ensure_header_only(out / n, h)]
 
-    log_lines.append(f"files {len(files)}  photos {len(photos)}  errors {errors}  "
-                     f"unreadable images {unreadable}  warnings {len(warnings)}")
+    photo_count = len({f["sha256"] for f in files})  # all Photos of the files found, read or unchanged
+    summary = (f"{len(files)} files ({read} read, {unchanged} unchanged), {photo_count} photos, "
+               f"{len(new_content)} new content, {len(missing)} missing, {errors} errors, "
+               f"{unreadable} unreadable images, {len(warnings)} warnings")
+    log_lines.append(summary)
     (out / LOG).write_text("\n".join(log_lines) + "\n", encoding="utf-8")
 
     for w in warnings:
         print(f"WARNING: {w}")
-    print(f"Scan {scan_id} ({scope_label(scope)}): {len(files)} files, {len(photos)} photos, {errors} errors, "
-          f"{unreadable} unreadable images, {len(warnings)} warnings.")
+    print(f"Scan {scan_id} ({scope_label(scope)}{', full' if args.full else ''}): {summary}.")
     if created:
         print(f"Created {len(created)} empty hand-made CSV(s).")
     print(f"Details: {out / LOG}")
@@ -480,6 +537,8 @@ def parse_args(argv):
     p.add_argument("--db", choices=["test", "real"],
                    help="database this scan will be loaded into; its StorageLocations are read for the "
                         "location-name check (ADR 0020)")
+    p.add_argument("--full", action="store_true",
+                   help="read every file, even when size and modification time match the graph (ADR 0021)")
     p.add_argument("--scope", default=None,
                    help="scan only this folder inside --source (with subfolders); paths stay "
                         "relative to --source (ADR 0019)")

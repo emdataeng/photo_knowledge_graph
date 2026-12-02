@@ -36,7 +36,14 @@ def connect(db):
     """An open driver for the chosen database ('test' or 'real'), or a ConnectionError with what to do.
     https://neo4j.com/docs/python-manual/current/connect/"""
     auth = read_neo4j_auth(PROJECT_ROOT / ".env")
-    driver = GraphDatabase.driver(DATABASES[db]["uri"], auth=auth)
+    # UNRECOGNIZED notifications ("property key / relationship type / label does not exist") are switched off:
+    # they appear on the first scan into a database where e.g. File.modified or REPLACES was never written yet,
+    # and Neo4j says of them "If you plan to create that property key in the future, no change is needed"
+    # (https://neo4j.com/docs/status-codes/current/notifications/all-notifications/).
+    # Other notifications (deprecation, performance) still come through. Filter option:
+    # https://neo4j.com/docs/python-manual/current/result-summary/ ("Filter notifications").
+    driver = GraphDatabase.driver(DATABASES[db]["uri"], auth=auth,
+                                  notifications_disabled_classifications=["UNRECOGNIZED"])
     try:
         driver.verify_connectivity()
     except (ServiceUnavailable, OSError):

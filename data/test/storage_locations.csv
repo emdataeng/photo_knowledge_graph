@@ -1,2 +1,2 @@
 storage_id,storage_location_name,storage_location_type,source_ref,scan_scope,scan_date,scan_id
-fixtures,fixtures,local disk,test:fixtures,.,2026-12-02T21:29:58+01:00,20261202T202958Z-2700
+fixtures,fixtures,local disk,test:fixtures,.,2026-12-02T23:03:06+01:00,20261202T220306Z-240a

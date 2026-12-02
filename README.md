@@ -57,6 +57,7 @@ photo_project/
 ├── docs/
 │   ├── roadmap.md        ← status and next steps
 │   ├── browser-queries.md ← Cypher queries to explore the graph in Neo4j Browser
+│   ├── cleaning-up.md    ← missing files, photos with new content, orphan Photos: how to find and fix
 │   └── adr/              ← architecture decision records
 ├── .env                  ← NEO4J_AUTH, PHOTO_ROOT (never committed)
 └── CLAUDE.md             ← working rules for the AI assistant
@@ -88,9 +89,19 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
 `scan_photos.py` walks a folder and writes the CSVs that `load.cypher` loads.
 
 ```powershell
-.venv\Scripts\python scan_photos.py --db real --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"] [--scope <folder inside --source>]
+.venv\Scripts\python scan_photos.py --db real --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"] [--scope <folder inside --source>] [--full]
 .venv\Scripts\python scan_photos.py --verify --out data\real
 ```
+
+**Incremental:** a file with the same path, size and modification time as its File in the graph is not
+read again, so a re-scan of an unchanged library is fast. `--full` reads every file anyway (for an edit
+that kept both size and time). The summary line shows `N files (X read, Y unchanged)`
+([ADR 0021](docs/adr/0021-incremental-scan.md)).
+
+**Clean-up warnings:** a file that is no longer on disk is marked missing in the graph, and a file whose
+content changed gets a new Photo linked to the old one with `REPLACES` (the old Photo keeps its tags).
+Nothing is deleted automatically; the scanner warns and points to
+**[docs/cleaning-up.md](docs/cleaning-up.md)**, which explains each situation, how to find it and what to do.
 
 `--db` (`real` or `test`) is the database the scan will be loaded into. It must be running
 (`docker compose up -d neo4j-real`): before writing anything, the scanner reads its StorageLocations to
@@ -120,10 +131,12 @@ For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`, any case):
 | `datetime_taken` | EXIF `DateTimeOriginal` (fallback `DateTimeDigitized`), ISO 8601, `OffsetTimeOriginal` appended if present; empty if missing |
 | `latitude`, `longitude` | EXIF GPS → decimal degrees (6 places), negative for S/W; empty if missing |
 | `file_name`, `size_bytes`, `date_time_created` | from the file system |
+| `File.modified` | last modification time from the file system, UTC to the microsecond; with `size_bytes` it decides whether the file is read again ([ADR 0021](docs/adr/0021-incremental-scan.md)) |
 | `scan_id` | one per run, in every row of the scan-owned CSVs ([ADR 0012](docs/adr/0012-scan-id-manifest-and-verify.md)) |
 
 Rules:
-- Each Photo is written once to `photos.csv`, however many copies might exist.
+- Each Photo is written once to `photos.csv`, however many copies might exist; Photos of unchanged files
+  are not written (they are already in the graph).
 - Scan-owned CSVs (files, photos, storage_locations, file_of, stored_on) are rewritten on every scan.
   All other CSVs (persons, faces, events, ...) are created empty if missing and **never overwritten**,
   so hand-entered data survives re-scans.
@@ -172,6 +185,13 @@ not built yet) turns it into the files the graph loads (`faces.csv`, `detected_i
 Open Neo4j Browser (real: http://localhost:7474, test: http://localhost:7475) and run the read-only
 queries in [docs/browser-queries.md](docs/browser-queries.md): overview, storage locations,
 duplicates, Photos by date and place, and (after Step 6) people and faces.
+
+## Cleaning up
+
+When the scanner warns about missing files or photos with new content, see
+**[docs/cleaning-up.md](docs/cleaning-up.md)**: for each situation, what happened, a read-only query to
+find it, and the options (queries that change data are clearly marked). New features that leave
+something for you to decide add their section there.
 
 ## Testing
 

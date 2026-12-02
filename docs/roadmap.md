@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-02 · **Resume at:** Step 6F3 incremental scan (plan below), then 6G Scan button.
+**Last updated:** 2026-12-02 · **Resume at:** Step 6G Scan button (plan below).
 
 ## Steps
 
@@ -225,11 +225,27 @@ Revised order: model first, then test data in the graph, then the tool on top of
   with start command, nothing written. Loads into `neo4j-test` whole → `backup` → whole: first stays, last and scope
   follow each scan, full only on whole scans. `check_test_load` as before + `j`, `check_test_restore` as in 6D,
   `check_tag_photos.py` 106 checks, 0 failed. **User to do:** delete `data\real\locations_registry.csv` if it exists.
-- **F3. Incremental scan** ⬜: File gets the file's modification time; at scan start one query reads the Files
-  in the scope; only new or changed (size/time) files are hashed; unchanged keep their `photo_id`; Files in
-  the scope not found = missing (ADR 0020 §6; what to do with them still to design); `--full` re-reads all.
+- **F3. Incremental scan** ✅ (2026-12-02, [ADR 0021](adr/0021-incremental-scan.md)): `File.modified` (UTC, µs);
+  one query at start (`neo4j_scripts/scan_photos/read_files.cypher`) reads the Files of the scope; same path +
+  size + time → not read, `sha256` from the graph, no `photos.csv` row; Files without `modified` count as changed
+  (first scan after this step reads all once); `--full` reads all. New content → `load.cypher` creates
+  `(new)-[:REPLACES {file_id, scan_id}]->(old)`, moves `FILE_OF` (always exactly one), keeps the old Photo with
+  its tags. Missing (in scope, not seen, also unreadable) → `STORED_ON.missing_since_scan_id` (first scan kept,
+  removed when seen again). Warnings with counts, paths in `scan_errors.log`, pointing to new
+  [`docs/cleaning-up.md`](cleaning-up.md) (missing files, photos with new content, orphan Photos; linked from
+  the README). `graph_db.py` switches off the `UNRECOGNIZED` driver notifications ("property does not exist" on
+  a first scan; Neo4j: "no change is needed"). New check `k incremental` in `check_test_load.cypher`.
+  Tests on a scratch copy of the fixtures scanned as `fixtures` into `neo4j-test` (55 checks, all pass, run twice):
+  first scan reads 9; re-scan 0 read and empty `photos.csv`; time-only change → same `photo_id`; content change
+  → `REPLACES`, one `FILE_OF`, old Photo kept with 2 Faces, exact warning; new file; deleted file → marked,
+  first scan kept, mark removed when back; scoped scan does not mark files outside the scope; `--full` reads all;
+  all 6 queries of `cleaning-up.md` (taken from the doc) give the expected rows, the delete queries only
+  delete what they say. Reset (wipe, scan fixtures, load, restore tags): `check_test_load` as before + `j`, `k`;
+  `check_test_restore` as in 6D; `check_tag_photos.py` 106 checks, 0 failed; 6F2 scanner checks 15/15.
 - **G. Scan button** ⬜: runs the scanner with `--db` and `--scope`; whole location / only this folder; new location with a name; refuses nested
-  locations; runs scan → verify → load; counts only.
+  locations; runs scan → verify → load; counts only. Also (ADR 0021): a warning on a photo that `REPLACES` a
+  tagged photo, with "move the tags?", and a notice when the location has missing Files, both pointing to
+  `docs/cleaning-up.md`.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
   (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
 
@@ -251,9 +267,8 @@ Revised order: model first, then test data in the graph, then the tool on top of
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
-  stay in the graph. Rule: a File inside a scan's scope that the scan did not see is missing
-  ([ADR 0020](adr/0020-scanner-reads-locations-from-graph.md) §6; detected from 6F3). Still needs a
-  review/delete design and its own script in `neo4j_scripts/`.
+  stay in the graph. Since 6F3 they are marked (`missing_since_scan_id`) and can be deleted by hand with the
+  queries in [`docs/cleaning-up.md`](cleaning-up.md). Still to do: tool support to review and delete them.
 - Optional Cypher-side check in `load.cypher` that all CSVs share one `scan_id` (needs a clean way to
   stop a cypher-shell script; see ADR 0012).
 - **Cloud sources** (OneDrive, Google Drive...): new `source_ref` prefix per provider

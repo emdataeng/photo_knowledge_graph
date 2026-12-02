@@ -97,6 +97,9 @@ CALL {
   // Your script contains the datetime datatype. Our app attempts to convert dates to ISO 8601 date format before passing them to the Cypher function.
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
   SET n.`date_time_created` = datetime(row.`date_time_created`)
+  // Last modification time (UTC, microseconds). With size_bytes it tells the scanner whether the file
+  // must be read again (ADR 0021).
+  SET n.`modified` = datetime(row.`modified`)
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_2) AS row
@@ -205,8 +208,25 @@ CALL {
   MERGE (source)-[r: `PART_OF`]->(target)
 } IN TRANSACTIONS OF 10000 ROWS;
 
+// New content (ADR 0021): a File that already points to another Photo now has other bytes (rotated,
+// edited, or overwritten by a different picture with the same name). The new Photo gets
+// REPLACES -> the old one, and the old FILE_OF is deleted, so a File always has exactly one FILE_OF.
+// The old Photo is kept with its tags (Faces), even when no File points to it any more.
+// See docs/cleaning-up.md, "Photos with new content". Runs before the FILE_OF load below.
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_12) AS row
-WITH row 
+WITH row
+CALL {
+  WITH row
+  MATCH (f: `File` { `file_id`: row.`file_id` })-[old: `FILE_OF`]->(prev: `Photo`)
+  WHERE prev.`photo_id` <> row.`photo_id`
+  MATCH (new: `Photo` { `photo_id`: row.`photo_id` })
+  MERGE (new)-[r: `REPLACES` { `file_id`: row.`file_id` }]->(prev)
+  ON CREATE SET r.`scan_id` = row.`scan_id`
+  DELETE old
+} IN TRANSACTIONS OF 10000 ROWS;
+
+LOAD CSV WITH HEADERS FROM ($file_path_root + $file_12) AS row
+WITH row
 CALL {
   WITH row
   MATCH (source: `File` { `file_id`: row.`file_id` })
@@ -215,7 +235,7 @@ CALL {
 } IN TRANSACTIONS OF 10000 ROWS;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_13) AS row
-WITH row 
+WITH row
 CALL {
   WITH row
   MATCH (source: `File` { `file_id`: row.`file_id` })
@@ -225,7 +245,19 @@ CALL {
   // This conversion cannot be done in a Cypher script load. Please ensure that your CSV file columns are in ISO 8601 date format to ensure equivalent loads.
   SET r.`last_date_verified` = datetime(row.`last_date_verified`)
   SET r.`last_scan_id` = row.`scan_id` // ADR 0012: the scan that last saw this File here
+  REMOVE r.`missing_since_scan_id` // seen again: no longer missing (ADR 0021)
 } IN TRANSACTIONS OF 10000 ROWS;
+
+// Missing files (ADR 0020 §6, ADR 0021): Files of the scanned location inside the scan's scope that this
+// scan did not see get missing_since_scan_id = this scan. An existing value is kept, so it always names the
+// first scan that missed the file. Nothing is deleted. See docs/cleaning-up.md, "Missing files".
+// storage_locations.csv has one row: the scanned location, its scope and scan_id.
+LOAD CSV WITH HEADERS FROM ($file_path_root + $file_3) AS row
+MATCH (s: `StorageLocation` { `storage_id`: row.`storage_id` })<-[r: `STORED_ON`]-(f: `File`)
+WHERE (row.`scan_scope` = '.' OR f.`path` STARTS WITH row.`scan_scope` + '/')
+  AND coalesce(r.`last_scan_id`, '') <> row.`scan_id`
+  AND r.`missing_since_scan_id` IS NULL
+SET r.`missing_since_scan_id` = row.`scan_id`;
 
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_14) AS row
 WITH row 
