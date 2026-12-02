@@ -378,6 +378,8 @@ class TagSession:
         other = self.find_by_name(fullname)
         if other is not None and other != pid:
             return f"{other} already has this name. Merging two persons is not supported yet."
+        if not first:
+            return "The first name cannot be empty."
         problem = birth_date_problem(birth)
         if problem:
             return problem
@@ -405,8 +407,11 @@ class TagSession:
         new_ids = sorted((pid for pid in self.persons if pid not in self.persons_orig), key=id_number)
         changed = [pid for pid in self.persons if pid in self.persons_orig
                    and any(self.persons[pid][k] != self.persons_orig[pid][k] for k in EDITABLE)]
+        # Empty last_name / birth_date go as None: SET with null removes the property, as a restore from
+        # a backup does with an empty CSV cell, so "unknown" is always "no property".
         persons = [{"person_id": pid, "fullname": self.persons[pid]["fullname"],
-                    "first_name": self.persons[pid]["first_name"], "last_name": self.persons[pid]["last_name"],
+                    "first_name": self.persons[pid]["first_name"],
+                    "last_name": self.persons[pid]["last_name"] or None,
                     "birth_date": self.persons[pid]["birth_date"] or None}
                    for pid in new_ids + changed]
         removed, added = [], []
@@ -772,10 +777,16 @@ class TagApp:
         selected = self.ptable.selection()
         if not selected or selected[0] == self.current_person:
             return
-        if self.current_person and self.person_fields_changed() and not self.apply_person():
-            self.ptable.selection_set(self.current_person)  # stay until the edit is fixed
-            return
-        self.current_person = selected[0]
+        previous = self.current_person if self.person_fields_changed() else None
+        self.current_person = selected[0]  # first, so a table refresh keeps the new selection
+        if previous:
+            # A valid edit is applied; a refused one is dropped and the stored values come back.
+            error = self.s.update_person(previous, *(self.pvars[k].get() for k in EDITABLE))
+            if error:
+                messagebox.showinfo("Person", f"Change to {previous} not applied: {error}\n\n"
+                                              "The previous values were put back.")
+            else:
+                self.show_person_applied()
         p = self.s.persons[self.current_person]
         for key, var in self.pvars.items():
             var.set(p[key])
@@ -795,6 +806,11 @@ class TagApp:
         if error:
             messagebox.showerror("Person", error)
             return False
+        self.show_person_applied()
+        return True
+
+    def show_person_applied(self):
+        """After an accepted person edit: show the selected person's stored values and the rename in every view."""
         p = self.s.persons[self.current_person]
         for key, var in self.pvars.items():
             var.set(p[key])
@@ -804,7 +820,6 @@ class TagApp:
         if self.current and self.s.editable(self.current):
             self.entry.delete(0, "end")
             self.entry.insert(0, self.s.names_text(self.current))
-        return True
 
     def delete_person(self):
         if not self.current_person or not self.s.can_delete(self.current_person):

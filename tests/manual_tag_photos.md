@@ -41,10 +41,10 @@ The script must end with `0 failed`. It also resets the tags to `data/test/tags_
 
 | # | Do | Expect |
 |---|---|---|
-| 3.1 | Select `p0011 New Tester`; set Birth date `1990-02-30`; Apply | Error "This date does not exist."; nothing changed |
+| 3.1 | Select `p0011 New Tester`; set Birth date `1990-02-30`; Apply. Then clear the date and First name; Apply | First: error "This date does not exist.". Then: error "The first name cannot be empty.". Nothing changed |
 | 3.2 | Birth date `1990-01-01`; Apply; Save | Row shows the date; status `saved, backup ...` |
-| 3.3 | Full name `dady finger`; Apply | Error: p0001 already has this name |
-| 3.4 | Select `p0001 Dady finger` | Delete person is greyed out (this person is in photos) |
+| 3.3 | Full name `dady finger`; Apply | Error: p0001 already has this name; the field keeps `dady finger` |
+| 3.4 | Without fixing the name, select `p0001 Dady finger` | Message "Change to p0011 not applied: ... The previous values were put back."; `p0011` still shows `New Tester`; `p0001` is selected; Delete person is greyed out (this person is in photos) |
 | 3.5 | Photos tab: remove `New Tester` from `city_2021_resaved.jpg`, press Enter; back to the Persons tab | `p0011` shows Photos `0 ⚠`; selecting it enables Delete person |
 | 3.6 | Delete person → Yes; Save | `p0011` gone; status `saved, backup ...` |
 | 3.7 | Photos tab: type a new name `Next Tester` on any photo | Persons tab shows `p0012` (not `p0011`: IDs are never reused) |

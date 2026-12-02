@@ -1,7 +1,10 @@
 // save_persons.cypher — used by tools/tag_photos.py on Save (ADR 0015, 0016)
-// Creates or updates Persons. birth_date is a day: date('1985-03-02'); a null birth_date removes the property.
+// Creates or updates Persons. birth_date is a day: date('1985-03-02').
+// A null last_name or birth_date removes the property (same result as restore_tags.cypher with an empty cell).
 // https://neo4j.com/docs/cypher-manual/current/functions/temporal/#functions-date
-// Parameters: $persons = list of {person_id, fullname, first_name, last_name, birth_date ('YYYY-MM-DD' or null)}
+// https://neo4j.com/docs/cypher-manual/current/clauses/set/#set-remove-a-property
+// Parameters: $persons = list of {person_id, fullname, first_name, last_name (or null),
+//                                 birth_date ('YYYY-MM-DD' or null)}
 UNWIND $persons AS p
 MERGE (pe:Person {person_id: p.person_id})
 SET pe.fullname = p.fullname,

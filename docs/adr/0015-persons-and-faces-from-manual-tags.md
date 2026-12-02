@@ -24,6 +24,11 @@ A later `export_from_immich.py` is meant to write the same CSVs, so `load.cypher
     seen first is kept and can be edited in the tab.
   - `first_name` / `last_name`: pre-filled as first word / the rest of `fullname`, editable
     (an automatic split is wrong for names like "Maria del Carmen López").
+    `first_name` cannot be empty (added 2026-12-02: the tab refuses a blank one); `last_name` can be
+    empty (one-word names like "Momy"). The tool enforces this, not the database: property existence
+    constraints are Enterprise Edition only, and an empty string would pass them anyway.
+    An empty `last_name` is stored as **no property** (the tool sends null), the same as an empty
+    `birth_date` and the same as a restore from a backup (an empty CSV cell is read as null).
   - `birth_date`: `YYYY-MM-DD` or empty (unknown). Anything else is refused in the tab.
     No year-only dates for now.
 - **`person_id`** = sequential `p0001`, `p0002`, … in the order a name is first seen. Once assigned it

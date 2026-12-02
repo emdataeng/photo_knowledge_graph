@@ -87,13 +87,17 @@ is kept once. Names are saved as you typed them.
   (also photos tagged from other folders).
 - **Edit:** click a row, change the fields, press **Enter** or **Apply**.
   - *First name* / *Last name* start as the first word / the rest of the full name. Correct them
-    when that split is wrong (e.g. "Maria del Carmen López").
+    when that split is wrong (e.g. "Maria del Carmen López"). *First name* cannot be empty;
+    *Last name* can (one-word names like "Momy").
   - *Birth date*: `YYYY-MM-DD` (e.g. `1985-03-02`) or empty if unknown. A wrong format, a date that
     does not exist (`1985-02-30`) or a future date is refused with a message.
   - *Full name*: renaming a person **renames them in every tag**, in all photos, so a typo is fixed
     in one place. If first/last name were still the automatic split, they follow the new name; if
     you corrected them by hand, they are kept. A rename to a name another person already has
     (ignoring case) is refused: merging two persons is not supported yet.
+  - *Selecting another person* applies a pending edit first. If that edit is refused, a message says
+    so, the previous values are put back, and the clicked person is selected. **Save** and closing
+    the window do not drop a refused edit: they stop with the error so you can fix it.
 - **Delete person:** only possible when the person is in no tag (`0 ⚠`), e.g. after fixing a name
   in the Photos tab. Never automatic, because the birth date may be the only copy.
 

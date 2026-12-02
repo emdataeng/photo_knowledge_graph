@@ -236,6 +236,9 @@ def check_editing(driver, q):
     check("baby removed from beach: 2 photos", s.usage("p0003"), 2)
     check("rename onto an existing name refused", s.update_person("p0011", "dady finger", "", "", ""),
           "p0001 already has this name. Merging two persons is not supported yet.")
+    check("empty first name refused", s.update_person("p0011", "New Person", "  ", "Person", ""),
+          "The first name cannot be empty.")
+    check("empty last name accepted", s.update_person("p0011", "New Person", "New", "", ""), None)
     check("impossible date refused", s.update_person("p0011", "New Person", "New", "Person", "1990-02-30"),
           "This date does not exist.")
     check("wrong date format refused", s.update_person("p0011", "New Person", "New", "Person", "02/03/1990")
@@ -293,6 +296,12 @@ def check_save(driver, q):
     check("first/last re-split", one(driver, "MATCH (p:Person {person_id:'p0011'}) "
                                              "RETURN p.first_name + '|' + p.last_name"), "Renamed|Person")
     check("still tagged", one(driver, "MATCH (:Person {person_id:'p0011'})<-[:OF_PERSON]-(f:Face) RETURN count(f)"), 1)
+    s = open_s(driver, q)
+    check("empty last name accepted", s.update_person("p0011", "Renamed Person", "Renamed", "", ""), None)
+    tp.save_changes(driver, q, s.changes())
+    check("empty last name removes the property (as a restore does)",
+          one(driver, "MATCH (p:Person {person_id:'p0011'}) RETURN p.last_name IS NULL"), True)
+    check("read back as empty", open_s(driver, q).persons["p0011"]["last_name"], "")
 
     print("C5. Birth date of Dady 1969-01-01 -> 1970-01-01: ages change in all his photos")
     s = open_s(driver, q)
