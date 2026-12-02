@@ -1,2 +1,2 @@
 storage_id,storage_location_name,storage_location_type,source_ref,scan_id
-fixtures,fixtures,,test:fixtures,20261130T134902Z-0d23
+fixtures,fixtures,local disk,test:fixtures,20261202T150840Z-e0a5

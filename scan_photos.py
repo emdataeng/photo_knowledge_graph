@@ -4,13 +4,17 @@ Scan a folder of photos and write the CSVs that neo4j_scripts/load.cypher loads.
 Scan (from the project root):
     .venv\\Scripts\\python scan_photos.py --source <folder> --out <folder> --location-name "<name>"
                                          [--location-type "<type>"] [--source-ref "<kind:id:folder>"]
+                                         [--scope <folder inside --source>]
 Verify a scan before loading it:
     .venv\\Scripts\\python scan_photos.py --verify --out <folder>
+
+--source is always the root of the storage location. --scope limits the walk to one folder inside it
+(with subfolders); paths stay relative to --source, so file_ids are the same as in a whole scan.
 
 Privacy: the terminal shows counts and file names of the CSVs only. Per-file details go to
 <out>/scan_errors.log, with paths relative to --source. Absolute paths are never written.
 
-Decisions: docs/adr/0004, 0006, 0010, 0011, 0012.
+Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019.
 """
 
 import argparse
@@ -62,7 +66,9 @@ HAND_MADE_CSVS = {
 }
 
 REGISTRY = "locations_registry.csv"
-REGISTRY_HEADER = ["storage_id", "storage_location_name", "source_ref", "first_scan_id", "last_scan_id"]
+REGISTRY_HEADER = ["storage_id", "storage_location_name", "source_ref", "first_scan_id", "last_scan_id",
+                   "last_scope"]
+WHOLE = "."  # scope of a scan of the whole location (ADR 0019)
 MANIFEST = "scan_manifest.json"
 LOG = "scan_errors.log"
 TMP_DIR = ".tmp"
@@ -129,7 +135,11 @@ def read_registry(out):
     if not path.exists():
         return []
     with open(path, newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        registry = list(csv.DictReader(f))
+    for entry in registry:  # registries written before ADR 0019 have no last_scope column
+        if not entry.get("last_scope"):
+            entry["last_scope"] = WHOLE
+    return registry
 
 
 def check_source_ref(registry, storage_id, name, source_ref):
@@ -150,24 +160,61 @@ def check_source_ref(registry, storage_id, name, source_ref):
     return warnings
 
 
-def update_registry(registry, storage_id, name, source_ref, scan_id):
+def update_registry(registry, storage_id, name, source_ref, scan_id, scope):
     for entry in registry:
         if entry["storage_id"] == storage_id:
-            entry.update(storage_location_name=name, source_ref=source_ref, last_scan_id=scan_id)
+            entry.update(storage_location_name=name, source_ref=source_ref, last_scan_id=scan_id,
+                         last_scope=scope)
             break
     else:
         registry.append({"storage_id": storage_id, "storage_location_name": name,
-                         "source_ref": source_ref, "first_scan_id": scan_id, "last_scan_id": scan_id})
+                         "source_ref": source_ref, "first_scan_id": scan_id, "last_scan_id": scan_id,
+                         "last_scope": scope})
     return sorted(registry, key=lambda e: e["storage_id"])
+
+
+# ---------------------------------------------------------------------------
+# Scope (ADR 0019)
+# ---------------------------------------------------------------------------
+def resolve_scope(source, scope):
+    """--scope -> its path relative to --source ('2021/summer'), or WHOLE ('.') for no --scope or
+    --scope = --source. Raises ValueError (message without paths) if it is not a folder inside --source.
+    Both are resolved first (real case, no '..', links followed), so a scope typed with other capitals works:
+    https://docs.python.org/3/library/pathlib.html#pathlib.Path.resolve"""
+    if scope is None:
+        return WHOLE
+    scope_path = Path(scope)
+    if not scope_path.is_dir():
+        raise ValueError("--scope is not a folder.")
+    try:
+        rel = scope_path.resolve().relative_to(source.resolve())
+    except ValueError:
+        raise ValueError("--scope is not inside --source.") from None
+    return rel.as_posix() if rel.parts else WHOLE
+
+
+def scope_is_valid(scope):
+    """For --verify: WHOLE, or a relative path with '/' and no empty, '.' or '..' parts."""
+    if scope == WHOLE:
+        return True
+    if not isinstance(scope, str) or not scope or "\\" in scope or scope.startswith("/") or ":" in scope:
+        return False
+    return all(part not in ("", ".", "..") for part in scope.split("/"))
+
+
+def scope_label(scope):
+    """Terminal text for a scope: never the path itself (privacy)."""
+    return "whole location" if scope == WHOLE else "one folder"
 
 
 # ---------------------------------------------------------------------------
 # Files and EXIF
 # ---------------------------------------------------------------------------
-def find_images(source):
-    """All image files under source (any extension case), sorted for stable output."""
+def find_images(source, scope=WHOLE):
+    """All image files under source/scope (any extension case), sorted by path relative to source."""
     found = []
-    for dirpath, _dirnames, filenames in os.walk(source):
+    start = source if scope == WHOLE else source / scope
+    for dirpath, _dirnames, filenames in os.walk(start):
         for fn in filenames:
             if Path(fn).suffix.lower() in IMAGE_EXTENSIONS:
                 found.append(Path(dirpath) / fn)
@@ -280,6 +327,7 @@ def scan(args):
         return 2
     try:
         storage_id = slugify(args.location_name)
+        scope = resolve_scope(source, args.scope)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -292,12 +340,12 @@ def scan(args):
 
     registry = read_registry(out)
     warnings = check_source_ref(registry, storage_id, args.location_name, source_ref)
-    log_lines = [f"scan_id {scan_id}  location {storage_id}  started {scan_time}"]
+    log_lines = [f"scan_id {scan_id}  location {storage_id}  scope {scope}  started {scan_time}"]
     log_lines += [f"WARNING {w}" for w in warnings]
 
     files, photos, file_of, stored_on = [], {}, [], []
     errors = unreadable = 0
-    for path in find_images(source):
+    for path in find_images(source, scope):
         rel = path.relative_to(source).as_posix()
         try:
             digest = sha256_of(path)
@@ -326,7 +374,7 @@ def scan(args):
                   "scan_id": scan_id}]
     rows = {"files.csv": files, "photos.csv": list(photos.values()),
             "storage_locations.csv": locations, "file_of.csv": file_of, "stored_on.csv": stored_on}
-    registry = update_registry(registry, storage_id, args.location_name, source_ref, scan_id)
+    registry = update_registry(registry, storage_id, args.location_name, source_ref, scan_id, scope)
 
     # Safe write order (ADR 0012): everything to .tmp/, then move into place, manifest last.
     tmp = out / TMP_DIR
@@ -339,6 +387,7 @@ def scan(args):
     manifest = {
         "scan_id": scan_id,
         "storage_id": storage_id,
+        "scope": scope,
         "started": scan_time,
         "finished": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
         "csv": {name: {"rows": len(rows[name]), "sha256": sha256_of(tmp / name)} for name in SCAN_CSVS},
@@ -359,7 +408,7 @@ def scan(args):
 
     for w in warnings:
         print(f"WARNING: {w}")
-    print(f"Scan {scan_id}: {len(files)} files, {len(photos)} photos, {errors} errors, "
+    print(f"Scan {scan_id} ({scope_label(scope)}): {len(files)} files, {len(photos)} photos, {errors} errors, "
           f"{unreadable} unreadable images, {len(warnings)} warnings.")
     if created:
         print(f"Created {len(created)} empty hand-made CSV(s).")
@@ -379,6 +428,9 @@ def verify(out):
         return 1
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     scan_id = manifest.get("scan_id")
+    scope = manifest.get("scope", WHOLE)  # manifests written before ADR 0019 have no scope
+    if not scope_is_valid(scope):
+        problems.append(f"{MANIFEST}: scope is not '.' or a relative folder path")
 
     for name in SCAN_CSVS:
         path = out / name
@@ -415,7 +467,8 @@ def verify(out):
             print(f"  - {p}")
         return 1
     counts = ", ".join(f"{n} {manifest['csv'][n]['rows']}" for n in SCAN_CSVS)
-    print(f"OK: scan {scan_id} ({manifest.get('storage_id')}) is complete. Rows: {counts}.")
+    print(f"OK: scan {scan_id} ({manifest.get('storage_id')}, {scope_label(scope)}) is complete. "
+          f"Rows: {counts}.")
     return 0
 
 
@@ -431,6 +484,9 @@ def parse_args(argv):
     p.add_argument("--location-type", default="", help='e.g. "local disk", "external drive"')
     p.add_argument("--source-ref", default=None,
                    help='override the detected source_ref, e.g. "test:fixtures" (ADR 0010)')
+    p.add_argument("--scope", default=None,
+                   help="scan only this folder inside --source (with subfolders); paths stay "
+                        "relative to --source (ADR 0019)")
     args = p.parse_args(argv)
     if not args.verify and (not args.source or not args.location_name):
         p.error("--source and --location-name are required (unless --verify)")

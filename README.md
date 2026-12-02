@@ -85,9 +85,20 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
 `scan_photos.py` walks a folder and writes the CSVs that `load.cypher` loads.
 
 ```powershell
-.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"]
+.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"] [--scope <folder inside --source>]
 .venv\Scripts\python scan_photos.py --verify --out data\real
 ```
+
+`--source` is always the root of the storage location. To scan only one folder of it (with its
+subfolders), add `--scope` with that folder; paths stay relative to `--source`, so `file_id`s are the
+same as in a whole scan. Example with the test fixtures:
+
+```powershell
+.venv\Scripts\python scan_photos.py --source tests\fixtures --scope tests\fixtures\backup --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
+```
+
+The scope (`"."` = whole location) is recorded in `scan_manifest.json` and `locations_registry.csv`
+([ADR 0019](docs/adr/0019-scoped-scan.md)). The terminal only says "whole location" or "one folder".
 
 For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`, any case):
 
@@ -110,7 +121,8 @@ Rules:
   so hand-entered data survives re-scans.
 - Files are written to `<out>/.tmp/` first and moved into place at the end; `scan_manifest.json`
   (scan_id, row counts, checksums) is written last. `--verify` checks the CSVs against it.
-- `locations_registry.csv` remembers every location scanned into that folder, for the `source_ref` check.
+- `locations_registry.csv` remembers every location scanned into that folder (with its last scan and
+  scope), for the `source_ref` check.
 - HEIC/HEIF files are read via the `pillow-heif` plugin ([ADR 0013](docs/adr/0013-read-heic-with-pillow-heif.md)).
 - Unreadable images (e.g. a corrupt or unsupported file) still get File and Photo rows, with empty EXIF fields.
 - The terminal shows counts only; details go to `<out>/scan_errors.log` (relative paths only).

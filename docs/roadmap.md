@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-02 · **Resume at:** Step 6F scoped scan (plan below).
+**Last updated:** 2026-12-02 · **Resume at:** Step 6G Scan button (plan below).
 
 ## Steps
 
@@ -191,7 +191,7 @@ Revised order: model first, then test data in the graph, then the tool on top of
     write → nothing deleted; window Save → status shows the backup, failing backup → Save still in graph.
     Reset to fixture, test backups removed.
   - **E4 test script + manual test** ✅ (script 2026-12-01, manual test by the user 2026-12-02):
-    `tests/check_tag_photos.py` (E1–E3 checks as one script, 101 checks, all pass): refuses unless the
+    `tests/check_tag_photos.py` (E1–E3 checks as one script, 101 checks at first, 106 after the fixes below, all pass): refuses unless the
     graph holds only `test:fixtures` with File 9 / Photo 8 (refusal checked); resets the tags at start and
     end (also after an error); backups in `data/test/tags_backup_check/` (gitignored, deleted at the end).
     README "Testing" documents it. Manual checklist `tests/manual_tag_photos.md` (window, picture,
@@ -201,8 +201,18 @@ Revised order: model first, then test data in the graph, then the tool on top of
     the clicked person after a valid edit; first name required, last name may be empty, and an empty
     last name is saved as no property, as a restore does (ADR 0015 updated); checklist 3.1/3.3/3.4 and
     the test script updated to match (5 more checks).
-- **F. Scanner scoped scan** ⬜: option to scan only a subfolder of `--source` (paths still relative to
-  `--source`); scope in `scan_manifest.json` and `locations_registry.csv`.
+- **F. Scanner scoped scan** ✅ (2026-12-02, [ADR 0019](adr/0019-scoped-scan.md)): `--scope <folder>` walks
+  only that folder of `--source`; paths stay relative to `--source` (same `file_id`s); both resolved first
+  (other capitals work, `..` refused). Scope `"."` = whole, else relative path; in `scan_manifest.json`
+  (`scope`) and `locations_registry.csv` (`last_scope`); old files without them read as `"."`; `--verify`
+  checks it. Terminal says only "whole location" / "one folder". No scan history in the graph yet
+  (option A: designed with the "files removed from disk" check).
+  Tests on fixtures (41 checks, all pass, scratch folders): scope `backup` → 1 file, path
+  `backup/beach_2019.jpg`, same `file_id`; capitals/absolute path; scope = source → `"."`, 9 files;
+  outside / file / missing / `..` refused, nothing written; old registry and manifest; bad manifest scope
+  refused by `--verify`. Scoped load into `neo4j-test`: still File 9 / Photo 8 / Face 18, only
+  `backup/beach_2019.jpg` got the new `last_scan_id`. Whole re-scan of `data/test` (new format, committed),
+  load: `check_test_load` as before, `check_test_restore` as in 6D, `check_tag_photos.py` 106 checks, 0 failed.
 - **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
   locations; runs scan → verify → load; counts only.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
