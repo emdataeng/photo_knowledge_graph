@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-02 · **Resume at:** Step 6G Scan button (plan below).
+**Last updated:** 2026-12-02 · **Resume at:** Step 6F3 incremental scan (plan below), then 6G Scan button.
 
 ## Steps
 
@@ -213,7 +213,22 @@ Revised order: model first, then test data in the graph, then the tool on top of
   refused by `--verify`. Scoped load into `neo4j-test`: still File 9 / Photo 8 / Face 18, only
   `backup/beach_2019.jpg` got the new `last_scan_id`. Whole re-scan of `data/test` (new format, committed),
   load: `check_test_load` as before, `check_test_restore` as in 6D, `check_tag_photos.py` 106 checks, 0 failed.
-- **G. Scan button** ⬜: whole location / only this folder; new location with a name; refuses nested
+- **F2. Scanner reads locations from the graph** ✅ (2026-12-02, [ADR 0020](adr/0020-scanner-reads-locations-from-graph.md)):
+  the graph is the source of truth for everything, so `locations_registry.csv` is removed. `scan_photos.py --db test|real`
+  (required) reads all StorageLocations (`neo4j_scripts/scan_photos/read_locations.cypher`) for the 0010 warnings;
+  database down → stops, nothing written. Connection code moved to `graph_db.py` (shared with `tag_photos.py`).
+  `storage_locations.csv` + `scan_scope`, `scan_date`; `load.cypher` sets `first_scan_id` (coalesce),
+  `last_scan_id`, `last_scan_scope`, `last_scan_date`, `last_full_scan_id` (whole scans only); new check `j scans`
+  in `check_test_load.cypher`. "Missing from disk" rule now needs no history (in scope + not seen by this scan);
+  built later. Tests (15 checks, scratch folders): no warning / new name / other `source_ref` / new location,
+  no registry written, new header and scope, `--db` missing or invalid refused, database unreachable → exit 2
+  with start command, nothing written. Loads into `neo4j-test` whole → `backup` → whole: first stays, last and scope
+  follow each scan, full only on whole scans. `check_test_load` as before + `j`, `check_test_restore` as in 6D,
+  `check_tag_photos.py` 106 checks, 0 failed. **User to do:** delete `data\real\locations_registry.csv` if it exists.
+- **F3. Incremental scan** ⬜: File gets the file's modification time; at scan start one query reads the Files
+  in the scope; only new or changed (size/time) files are hashed; unchanged keep their `photo_id`; Files in
+  the scope not found = missing (ADR 0020 §6; what to do with them still to design); `--full` re-reads all.
+- **G. Scan button** ⬜: runs the scanner with `--db` and `--scope`; whole location / only this folder; new location with a name; refuses nested
   locations; runs scan → verify → load; counts only.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
   (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
@@ -236,8 +251,8 @@ Revised order: model first, then test data in the graph, then the tool on top of
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared
-  stay in the graph. Basis is in place: `STORED_ON.last_scan_id` older than the location's latest
-  scan = not found on disk ([ADR 0012](adr/0012-scan-id-manifest-and-verify.md)). Still needs a
+  stay in the graph. Rule: a File inside a scan's scope that the scan did not see is missing
+  ([ADR 0020](adr/0020-scanner-reads-locations-from-graph.md) §6; detected from 6F3). Still needs a
   review/delete design and its own script in `neo4j_scripts/`.
 - Optional Cypher-side check in `load.cypher` that all CSVs share one `scan_id` (needs a clean way to
   stop a cypher-shell script; see ADR 0012).

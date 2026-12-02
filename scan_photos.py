@@ -2,19 +2,23 @@
 Scan a folder of photos and write the CSVs that neo4j_scripts/load.cypher loads.
 
 Scan (from the project root):
-    .venv\\Scripts\\python scan_photos.py --source <folder> --out <folder> --location-name "<name>"
+    .venv\\Scripts\\python scan_photos.py --db test|real --source <folder> --out <folder> --location-name "<name>"
                                          [--location-type "<type>"] [--source-ref "<kind:id:folder>"]
                                          [--scope <folder inside --source>]
-Verify a scan before loading it:
+Verify a scan before loading it (no database needed):
     .venv\\Scripts\\python scan_photos.py --verify --out <folder>
 
 --source is always the root of the storage location. --scope limits the walk to one folder inside it
 (with subfolders); paths stay relative to --source, so file_ids are the same as in a whole scan.
 
+--db is the database the scan will be loaded into. Before scanning, the scanner reads its
+StorageLocation nodes for the location-name check (ADR 0010, 0020); if it cannot be reached,
+nothing is written.
+
 Privacy: the terminal shows counts and file names of the CSVs only. Per-file details go to
 <out>/scan_errors.log, with paths relative to --source. Absolute paths are never written.
 
-Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019.
+Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019, 0020.
 """
 
 import argparse
@@ -45,7 +49,7 @@ SCAN_CSVS = {
     "files.csv": ["file_id", "path", "file_name", "sha256", "size_bytes", "date_time_created", "scan_id"],
     "photos.csv": ["photo_id", "datetime_taken", "latitude", "longitude", "scan_id"],
     "storage_locations.csv": ["storage_id", "storage_location_name", "storage_location_type",
-                              "source_ref", "scan_id"],
+                              "source_ref", "scan_scope", "scan_date", "scan_id"],
     "file_of.csv": ["file_id", "photo_id", "scan_id"],
     "stored_on.csv": ["file_id", "storage_id", "last_date_verified", "scan_id"],
 }
@@ -65,10 +69,8 @@ HAND_MADE_CSVS = {
     "referenced_in.csv": ["suggestion_id", "file_id"],
 }
 
-REGISTRY = "locations_registry.csv"
-REGISTRY_HEADER = ["storage_id", "storage_location_name", "source_ref", "first_scan_id", "last_scan_id",
-                   "last_scope"]
 WHOLE = "."  # scope of a scan of the whole location (ADR 0019)
+READ_LOCATIONS = Path(__file__).resolve().parent / "neo4j_scripts" / "scan_photos" / "read_locations.cypher"
 MANIFEST = "scan_manifest.json"
 LOG = "scan_errors.log"
 TMP_DIR = ".tmp"
@@ -130,47 +132,36 @@ def detect_source_ref(source):
     return f"vol:{value >> 16:04X}-{value & 0xFFFF:04X}:{folder}"
 
 
-def read_registry(out):
-    path = out / REGISTRY
-    if not path.exists():
-        return []
-    with open(path, newline="", encoding="utf-8") as f:
-        registry = list(csv.DictReader(f))
-    for entry in registry:  # registries written before ADR 0019 have no last_scope column
-        if not entry.get("last_scope"):
-            entry["last_scope"] = WHOLE
-    return registry
+def read_graph_locations(db):
+    """All StorageLocations in the graph of --db: [{storage_id, name, source_ref}] (ADR 0020).
+    Raises ConnectionError (or ValueError for .env problems) with a message without paths."""
+    from graph_db import connect, run_read  # here, so --verify works without the driver or a database
+
+    query = READ_LOCATIONS.read_text(encoding="utf-8")
+    driver = connect(db)
+    try:
+        return run_read(driver, query)
+    finally:
+        driver.close()
 
 
-def check_source_ref(registry, storage_id, name, source_ref):
-    """Return warning texts (location names only, never paths)."""
+def check_source_ref(locations, storage_id, name, source_ref):
+    """Compare with the StorageLocations in the graph. Return warning texts (location names only, never paths)."""
     warnings = []
     if not source_ref:
         warnings.append("source_ref could not be detected; pass --source-ref to enable the "
                         "location-name check (ADR 0010).")
         return warnings
-    for entry in registry:
-        if entry["storage_id"] == storage_id:
-            if entry["source_ref"] and entry["source_ref"] != source_ref:
-                warnings.append(f"location '{name}' was scanned before from a different source "
+    for loc in locations:
+        known_ref = loc.get("source_ref") or ""
+        if loc["storage_id"] == storage_id:
+            if known_ref and known_ref != source_ref:
+                warnings.append(f"location '{name}' is in the graph with a different source "
                                 f"(source_ref changed). Is this really the same drive/folder?")
-        elif entry["source_ref"] == source_ref:
-            warnings.append(f"this source was scanned before as '{entry['storage_location_name']}'. "
+        elif known_ref == source_ref:
+            warnings.append(f"this source is in the graph as '{loc['name']}'. "
                             f"Using a new name creates a second set of Files.")
     return warnings
-
-
-def update_registry(registry, storage_id, name, source_ref, scan_id, scope):
-    for entry in registry:
-        if entry["storage_id"] == storage_id:
-            entry.update(storage_location_name=name, source_ref=source_ref, last_scan_id=scan_id,
-                         last_scope=scope)
-            break
-    else:
-        registry.append({"storage_id": storage_id, "storage_location_name": name,
-                         "source_ref": source_ref, "first_scan_id": scan_id, "last_scan_id": scan_id,
-                         "last_scope": scope})
-    return sorted(registry, key=lambda e: e["storage_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +322,11 @@ def scan(args):
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
+    try:  # before anything is written: no graph, no scan (ADR 0020)
+        graph_locations = read_graph_locations(args.db)
+    except (ConnectionError, ValueError) as e:
+        print(f"ERROR: {e}. Nothing was scanned or written.", file=sys.stderr)
+        return 2
     out.mkdir(parents=True, exist_ok=True)
 
     started_utc = datetime.now(timezone.utc)
@@ -338,8 +334,7 @@ def scan(args):
     scan_time = started_utc.astimezone().isoformat(timespec="seconds")
     source_ref = args.source_ref if args.source_ref is not None else detect_source_ref(source)
 
-    registry = read_registry(out)
-    warnings = check_source_ref(registry, storage_id, args.location_name, source_ref)
+    warnings = check_source_ref(graph_locations, storage_id, args.location_name, source_ref)
     log_lines = [f"scan_id {scan_id}  location {storage_id}  scope {scope}  started {scan_time}"]
     log_lines += [f"WARNING {w}" for w in warnings]
 
@@ -371,10 +366,9 @@ def scan(args):
 
     locations = [{"storage_id": storage_id, "storage_location_name": args.location_name,
                   "storage_location_type": args.location_type, "source_ref": source_ref,
-                  "scan_id": scan_id}]
+                  "scan_scope": scope, "scan_date": scan_time, "scan_id": scan_id}]
     rows = {"files.csv": files, "photos.csv": list(photos.values()),
             "storage_locations.csv": locations, "file_of.csv": file_of, "stored_on.csv": stored_on}
-    registry = update_registry(registry, storage_id, args.location_name, source_ref, scan_id, scope)
 
     # Safe write order (ADR 0012): everything to .tmp/, then move into place, manifest last.
     tmp = out / TMP_DIR
@@ -383,7 +377,6 @@ def scan(args):
     tmp.mkdir()
     for name, header in SCAN_CSVS.items():
         write_csv(tmp / name, header, rows[name])
-    write_csv(tmp / REGISTRY, REGISTRY_HEADER, registry)
     manifest = {
         "scan_id": scan_id,
         "storage_id": storage_id,
@@ -395,7 +388,7 @@ def scan(args):
     (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     (out / MANIFEST).unlink(missing_ok=True)  # no manifest = run not complete
-    for name in [*SCAN_CSVS, REGISTRY]:
+    for name in SCAN_CSVS:
         os.replace(tmp / name, out / name)
     os.replace(tmp / MANIFEST, out / MANIFEST)
     shutil.rmtree(tmp)
@@ -484,12 +477,15 @@ def parse_args(argv):
     p.add_argument("--location-type", default="", help='e.g. "local disk", "external drive"')
     p.add_argument("--source-ref", default=None,
                    help='override the detected source_ref, e.g. "test:fixtures" (ADR 0010)')
+    p.add_argument("--db", choices=["test", "real"],
+                   help="database this scan will be loaded into; its StorageLocations are read for the "
+                        "location-name check (ADR 0020)")
     p.add_argument("--scope", default=None,
                    help="scan only this folder inside --source (with subfolders); paths stay "
                         "relative to --source (ADR 0019)")
     args = p.parse_args(argv)
-    if not args.verify and (not args.source or not args.location_name):
-        p.error("--source and --location-name are required (unless --verify)")
+    if not args.verify and (not args.db or not args.source or not args.location_name):
+        p.error("--db, --source and --location-name are required (unless --verify)")
     return args
 
 

@@ -37,11 +37,14 @@ See [ADR 0003](docs/adr/0003-privacy-boundary.md).
 ```
 photo_project/
 ├── scan_photos.py        ← scanner: photos → CSVs, and --verify
+├── graph_db.py           ← Neo4j connection shared by scan_photos.py and tools/tag_photos.py
 ├── compose.yaml          ← Neo4j container(s)
-├── requirements.txt      ← Python dependencies (Pillow)
+├── requirements.txt      ← Python dependencies (Pillow, pillow-heif, neo4j driver)
 ├── neo4j_scripts/
 │   ├── load.cypher       ← model + load script (source of truth)
-│   └── check_test_load.cypher ← read-only checks after a test load
+│   ├── check_test_load.cypher ← read-only checks after a test load
+│   ├── scan_photos/      ← queries the scanner runs (read_locations.cypher)
+│   └── tag_photos/       ← queries tools/tag_photos.py runs
 ├── tests/
 │   ├── make_fixtures.py  ← generates the synthetic test images
 │   └── fixtures/         ← synthetic JPGs, expected.json, README (test cases)
@@ -85,19 +88,24 @@ Requirements: [Docker Desktop](https://docs.docker.com/desktop/) and Python 3.12
 `scan_photos.py` walks a folder and writes the CSVs that `load.cypher` loads.
 
 ```powershell
-.venv\Scripts\python scan_photos.py --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"] [--scope <folder inside --source>]
+.venv\Scripts\python scan_photos.py --db real --source <folder> --out data\real --location-name "<name>" [--location-type "<type>"] [--source-ref "<kind:id:folder>"] [--scope <folder inside --source>]
 .venv\Scripts\python scan_photos.py --verify --out data\real
 ```
+
+`--db` (`real` or `test`) is the database the scan will be loaded into. It must be running
+(`docker compose up -d neo4j-real`): before writing anything, the scanner reads its StorageLocations to
+warn about a mistyped or reused location name. If it cannot reach the database, nothing is written
+([ADR 0020](docs/adr/0020-scanner-reads-locations-from-graph.md)). `--verify` needs no database.
 
 `--source` is always the root of the storage location. To scan only one folder of it (with its
 subfolders), add `--scope` with that folder; paths stay relative to `--source`, so `file_id`s are the
 same as in a whole scan. Example with the test fixtures:
 
 ```powershell
-.venv\Scripts\python scan_photos.py --source tests\fixtures --scope tests\fixtures\backup --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
+.venv\Scripts\python scan_photos.py --db test --source tests\fixtures --scope tests\fixtures\backup --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
 ```
 
-The scope (`"."` = whole location) is recorded in `scan_manifest.json` and `locations_registry.csv`
+The scope (`"."` = whole location) is recorded in `scan_manifest.json` and in `storage_locations.csv`
 ([ADR 0019](docs/adr/0019-scoped-scan.md)). The terminal only says "whole location" or "one folder".
 
 For every image file (`.jpg .jpeg .png .tif .tiff .heic .heif`, any case):
@@ -121,8 +129,9 @@ Rules:
   so hand-entered data survives re-scans.
 - Files are written to `<out>/.tmp/` first and moved into place at the end; `scan_manifest.json`
   (scan_id, row counts, checksums) is written last. `--verify` checks the CSVs against it.
-- `locations_registry.csv` remembers every location scanned into that folder (with its last scan and
-  scope), for the `source_ref` check.
+- The load sets on each StorageLocation `first_scan_id`, `last_scan_id`, `last_scan_scope`,
+  `last_scan_date` and `last_full_scan_id` (last scan of the whole location)
+  ([ADR 0020](docs/adr/0020-scanner-reads-locations-from-graph.md)). No CSV keeps locations: the graph does.
 - HEIC/HEIF files are read via the `pillow-heif` plugin ([ADR 0013](docs/adr/0013-read-heic-with-pillow-heif.md)).
 - Unreadable images (e.g. a corrupt or unsupported file) still get File and Photo rows, with empty EXIF fields.
 - The terminal shows counts only; details go to `<out>/scan_errors.log` (relative paths only).
@@ -172,8 +181,9 @@ duplicates, Photos by date and place, and (after Step 6) people and faces.
   `.venv\Scripts\python tests\make_fixtures.py`.
 - **Test scan:** `data/test/` holds the committed CSVs from scanning the fixtures:
   ```powershell
-  .venv\Scripts\python scan_photos.py --source tests\fixtures --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
+  .venv\Scripts\python scan_photos.py --db test --source tests\fixtures --out data\test --location-name "fixtures" --location-type "local disk" --source-ref "test:fixtures"
   ```
+  The scan needs `neo4j-test` running (start command below).
   **Note:** every re-scan changes these CSVs even when nothing changed (new `scan_id`,
   `last_date_verified` and manifest; `date_time_created` differs after a fresh checkout).
   Only re-scan and commit `data/test/` when the scanner changed; otherwise `git restore data/test`

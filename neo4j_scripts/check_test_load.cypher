@@ -131,3 +131,16 @@ RETURN 'h scan id' AS chk, r.last_scan_id, count(*) AS n;
 MATCH (f:File)
 RETURN 'i types' AS chk, valueType(f.size_bytes) AS size_type,
        valueType(f.date_time_created) AS created_type, count(*) AS n;
+
+
+// j) Scan properties of the StorageLocation (ADR 0020)
+// ----------------------------------------------------
+// After a whole scan of the fixtures and its load. last_scan_id and last_full_scan_id are the scan_id in
+// data/test/scan_manifest.json; first_scan_id is the first scan ever loaded into this database
+// (same as last_scan_id only if the database was empty). A scoped scan changes last_scan_id, last_scan_scope
+// and last_scan_date, but keeps first_scan_id and last_full_scan_id.
+// Expected: last_scan_scope '.', last_is_full true, has_first true, date type ZONED DATETIME NOT NULL.
+MATCH (s:StorageLocation)
+RETURN 'j scans' AS chk, s.last_scan_id, s.last_scan_scope,
+       s.last_full_scan_id = s.last_scan_id AS last_is_full, s.first_scan_id IS NOT NULL AS has_first,
+       valueType(s.last_scan_date) AS date_type;

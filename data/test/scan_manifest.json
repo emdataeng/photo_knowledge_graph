@@ -1,29 +1,29 @@
 {
-  "scan_id": "20261202T150840Z-e0a5",
+  "scan_id": "20261202T202958Z-2700",
   "storage_id": "fixtures",
   "scope": ".",
-  "started": "2026-12-02T16:08:40+01:00",
-  "finished": "2026-12-02T16:08:40+01:00",
+  "started": "2026-12-02T21:29:58+01:00",
+  "finished": "2026-12-02T21:29:58+01:00",
   "csv": {
     "files.csv": {
       "rows": 9,
-      "sha256": "45af0778406aaae98c14808501cfec42f5ad6294581e93583220548b7a056691"
+      "sha256": "5be8f400d974e3d22ad1e4b23cf0cc3edde2064ceecbafe6d049a5e60b75aa2e"
     },
     "photos.csv": {
       "rows": 8,
-      "sha256": "5a42583f9d72ee4b6e40864ec5644e9b1d6dd64212adc545399deb8663fb8dd6"
+      "sha256": "b3c835e2258a0b329c4a459aa01c73839a02489687dac8c3b00b3e7de60e944d"
     },
     "storage_locations.csv": {
       "rows": 1,
-      "sha256": "7589208b5f4540ae1713c7a6bfc39a1ef66543f40970b3d3c9c3cc21f1868eb0"
+      "sha256": "6e6116be7147a2afc9baa29c9198c4c645cc3de4e1d63a284b898f2403acabaf"
     },
     "file_of.csv": {
       "rows": 9,
-      "sha256": "e1580463d6ce7a6bba07a12db6ab50f92e0030030f4af2f71bf63eb68003f478"
+      "sha256": "ffde2b6b8ec1581b2e0909ffeaf44fefa21d5cdd254e92c2a8239876fa8b7857"
     },
     "stored_on.csv": {
       "rows": 9,
-      "sha256": "b29b8016265e385fbd9bb189f78436814faceaf0a096f06842681798cf7a75a8"
+      "sha256": "d42c2f1a4c7f6c11fc2e6be5fe40321800a1820033658f1e0409637a8e1663ef"
     }
   }
 }

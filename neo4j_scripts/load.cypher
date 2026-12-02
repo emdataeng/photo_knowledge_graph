@@ -123,6 +123,17 @@ CALL {
   SET n.`name` = row.`storage_location_name`
   SET n.`type` = row.`storage_location_type`
   SET n.`source_ref` = row.`source_ref` // ADR 0010: safety check on the location name
+  // Scans of this location (ADR 0020). scan_scope: '.' = whole location, else the folder relative to
+  // the location root (ADR 0019). A scan_id starts with its UTC time, so it also orders the scans.
+  // first_scan_id: kept once set (coalesce returns the first non-null value; also fills it on
+  // locations loaded before ADR 0020): https://neo4j.com/docs/cypher-manual/current/functions/scalar/#functions-coalesce
+  SET n.`first_scan_id` = coalesce(n.`first_scan_id`, row.`scan_id`)
+  SET n.`last_scan_id` = row.`scan_id`
+  SET n.`last_scan_scope` = row.`scan_scope`
+  SET n.`last_scan_date` = datetime(row.`scan_date`)
+  // last_full_scan_id: only changed by a scan of the whole location; a scoped scan keeps the old value.
+  // https://neo4j.com/docs/cypher-manual/current/queries/case/
+  SET n.`last_full_scan_id` = CASE row.`scan_scope` WHEN '.' THEN row.`scan_id` ELSE n.`last_full_scan_id` END
   // Aggregates (file_count, photo_count, photo_percentage, file_percentage, last_updated)
   // are NOT loaded from CSV; they are recomputed in the AGGREGATE block at the end.
 } IN TRANSACTIONS OF 10000 ROWS;

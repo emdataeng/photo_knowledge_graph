@@ -55,13 +55,18 @@ photo_project/
 Python runs from the project venv: `.venv\Scripts\python` (dependencies in `requirements.txt`).
 Once per storage location (the user runs steps 1–3 on real data, not Claude):
 
-1. Run `scan_photos.py` → CSVs in `data/real/`.
+1. Start `neo4j-real`, then run `scan_photos.py --db real --source <folder> --out data\real --location-name "<name>"`
+   (add `--scope <folder>` to scan only part of the location) → CSVs in `data/real/`. The scanner reads the
+   graph's StorageLocations first and writes nothing if the database is down (ADR 0020).
 2. Run `scan_photos.py --verify --out data\real` → must print `OK`.
 3. Run `load.cypher` with `file_path_root = 'file:///real/'`.
 4. The load uses MERGE, so re-running is safe.
 
-For testing: scan `tests/fixtures/` → `data/test/` with `--location-name "fixtures" --source-ref "test:fixtures"`,
-verify, load with `file_path_root = 'file:///test/'`. Re-scans change the committed test CSVs
+The graph is the source of truth for everything (locations, scans, files, tags): no side files that
+duplicate graph data.
+
+For testing: start `neo4j-test`, scan `tests/fixtures/` → `data/test/` with
+`--db test --location-name "fixtures" --source-ref "test:fixtures"`, verify, load with `file_path_root = 'file:///test/'`. Re-scans change the committed test CSVs
 (new scan_id/times); only commit them when the scanner changed, otherwise `git restore data/test`.
 Test loads go into the test container only (service `neo4j-test`, container `photo_project_graph_test`,
 browser on port 7475), never into `neo4j-real`.

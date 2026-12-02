@@ -35,8 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from neo4j import GraphDatabase
-from neo4j.exceptions import AuthError, Neo4jError, ServiceUnavailable
+from neo4j.exceptions import Neo4jError, ServiceUnavailable
 from PIL import Image, ImageOps, ImageTk
 
 # Reuse the scanner's file walk, file_id and source_ref, so the IDs here are exactly the IDs in the graph.
@@ -44,6 +43,8 @@ from PIL import Image, ImageOps, ImageTk
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 from scan_photos import detect_source_ref, find_images, make_file_id  # noqa: E402
+# Connection code shared with scan_photos.py (graph_db.py in the project root).
+from graph_db import DATABASE_NAME, DATABASES, connect, read_neo4j_auth, run_read  # noqa: E402,F401
 
 QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
 QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter",
@@ -55,11 +56,6 @@ BACKUP_TABLES = ["persons", "faces", "detected_in", "of_person", "counters"]
 BACKUP_KEEP = 30
 BACKUP_TIME_FORMAT = "%Y%m%dT%H%M%SZ"  # same format as scan_id (ADR 0012)
 BACKUP_NAME = re.compile(r"^\d{8}T\d{6}Z$")  # only folders named like this are backups (counted, pruned)
-DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688
-    "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real"},
-    "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test"},
-}
-DATABASE_NAME = "neo4j"  # the default database of Neo4j Community
 NAME_SEPARATOR = ";"
 MANUAL = "manual"
 
@@ -133,44 +129,6 @@ def load_queries():
     if missing:
         raise FileNotFoundError(f"missing query file(s) in neo4j_scripts/tag_photos/: {', '.join(missing)}")
     return {n: (QUERY_DIR / f"{n}.cypher").read_text(encoding="utf-8") for n in QUERY_NAMES}
-
-
-def read_neo4j_auth(env_path):
-    """(user, password) from NEO4J_AUTH=user/password in .env. The values are never printed."""
-    if not env_path.exists():
-        raise ValueError(".env not found in the project root")
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        key, sep, value = line.partition("=")
-        if sep and key.strip() == "NEO4J_AUTH":
-            user, sep, password = value.strip().strip('"').strip("'").partition("/")
-            if sep and user and password:
-                return user, password
-            raise ValueError("NEO4J_AUTH in .env is not in the form user/password")
-    raise ValueError("NEO4J_AUTH not found in .env")
-
-
-def connect(db):
-    """An open driver for the chosen database, or a ConnectionError with what to do."""
-    auth = read_neo4j_auth(PROJECT_ROOT / ".env")
-    driver = GraphDatabase.driver(DATABASES[db]["uri"], auth=auth)
-    try:
-        driver.verify_connectivity()
-    except (ServiceUnavailable, OSError):
-        driver.close()
-        raise ConnectionError(f"cannot reach the {db} database. Is it running? "
-                              f"Start it with: {DATABASES[db]['start']}") from None
-    except AuthError:
-        driver.close()
-        raise ConnectionError(f"the {db} database refused the user/password from NEO4J_AUTH in .env") from None
-    return driver
-
-
-def run_read(driver, query, **params):
-    """Run one read query; returns the records as dicts.
-    https://neo4j.com/docs/python-manual/current/query-simple/"""
-    records, _summary, _keys = driver.execute_query(query, params, database_=DATABASE_NAME,
-                                                    routing_="r")
-    return [r.data() for r in records]
 
 
 # ---------------------------------------------------------------------------
