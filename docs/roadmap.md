@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-03 · **Resume at:** Step 6G3 manual checklist (plan below).
+**Last updated:** 2026-12-03 · **Resume at:** Step 6H docs and close (plan below).
 
 ## Steps
 
@@ -242,7 +242,7 @@ Revised order: model first, then test data in the graph, then the tool on top of
   all 6 queries of `cleaning-up.md` (taken from the doc) give the expected rows, the delete queries only
   delete what they say. Reset (wipe, scan fixtures, load, restore tags): `check_test_load` as before + `j`, `k`;
   `check_test_restore` as in 6D; `check_tag_photos.py` 106 checks, 0 failed; 6F2 scanner checks 15/15.
-- **G. Scan button** 🔶 ([ADR 0022](adr/0022-scan-button-runs-scan-verify-load.md)), in three parts:
+- **G. Scan button** ✅ ([ADR 0022](adr/0022-scan-button-runs-scan-verify-load.md)), in three parts:
   - **G1 Scan button** ✅ (2026-12-03): new `scan_runner.py` (project root, no window code) runs the documented
     commands as separate programs: scan → verify → load (`docker exec … cypher-shell`); stops on scanner exit 2,
     failed verify; exit 1 continues; folder re-read whenever the load was reached. Scanner prints
@@ -267,11 +267,16 @@ Revised order: model first, then test data in the graph, then the tool on top of
     (window instead of "Planned"), "Notices" in `tools/tag_photos.md`. New `tests/check_replaces.py`: 47 checks,
     0 failed. Reset after it: `check_test_load` and `check_test_restore` as before, `check_tag_photos.py` 106,
     `check_scan_button.py` 71, 0 failed.
-  - **G3 manual checklist** ⬜: `tests/manual_tag_photos.md` sections for the Scan button (dialog, progress,
-    Cancel, result message, new location) and the notices (bar, warning, buttons, Undo), run by the user in the
-    real window on `neo4j-test`.
-- **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
-  (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
+  - **G3 manual checklist** ✅ (2026-12-03): `tests/manual_tag_photos.md` sections 8 (Scan button: dialog,
+    refusals, progress, Save first, database down, Cancel on 3000 files, closing while busy) and 9 (notices: yellow
+    bar, ⚠ warning, copy/move/keep buttons, Undo, Save), run by the user on `neo4j-test`: all passed. "After the
+    test" is now a full reset (delete all, `git restore data/test`, load, restore tags, `check_tag_photos.py`:
+    106 checks, 0 failed). Findings: see H1.
+- **H. Docs and close** ⬜, in two parts:
+  - **H1 window fixes** ⬜: the findings of the G3 test (list below).
+  - **H2 docs** ⬜: full rewrite of `tools/tag_photos.md`, `CLAUDE.md` workflow, README (also link the reset in
+    `tests/manual_tag_photos.md` "After the test" from "Testing"), `docs/browser-queries.md` (e.g. Faces without
+    `DETECTED_IN`); final test in `neo4j-test`.
 
 ### `tag_photos.py`: things to improve (found while testing, 2026-12-01; not planned yet)
 - **Persons tab, nothing selected:** when the tab is first opened, no person is selected, so the edit
@@ -288,6 +293,18 @@ Revised order: model first, then test data in the graph, then the tool on top of
   driver retries a failed transaction for up to 30 s (`max_transaction_retry_time`,
   https://neo4j.com/docs/api/python-driver/current/api.html#max-transaction-retry-time). Options: a
   shorter retry time, or a "Saving..." message while it waits. Found in E4.
+
+### H1: `tag_photos.py` fixes found in the G3 manual test (2026-12-03)
+- **Grey-row label (8.1):** `(no location)` next to each file name is unclear; make it explicit, e.g.
+  `(location not scanned)`.
+- **Scan dialog label (8.2):** the first input is labelled "Name"; change it to "Location name".
+- **Status line after a scan (8.3):** the message at the bottom of the window does not change after a scan.
+  It should say what to do next, e.g. "Folder scanned, please click Save."
+- **Warning in the Persons column (9.2):** `⚠ replaces a tagged photo: …` to be improved (details still to
+  be given).
+- **Result message after a scan:** show at a glance whether all is OK (e.g. a green check) or something needs
+  attention (a yellow warning sign). The message is also long; that is useful during this stage, but should be
+  shorter later.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared

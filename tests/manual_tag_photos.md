@@ -90,10 +90,81 @@ Copy-Item $env:TEMP\fixtures_copy\no_exif.jpg $env:TEMP\fixtures_copy\new_unscan
 | 7.2 | `docker compose --profile test up -d neo4j-test`, wait ~20 s, open the tool; then run `docker compose --profile test down neo4j-test`; type a name and Save | The window freezes for about 30–35 s (the driver retries), then "Nothing saved ... Saving to the test database failed"; the change stays in the window |
 | 7.3 | `docker compose --profile test up -d neo4j-test`, wait ~20 s, Save again | Saved |
 
-## After the test
-Reset the test tags and remove the test backups:
+## 8. Scan button
+A copy of the fixtures in your temp folder, opened as a folder that is in no location yet:
 
 ```powershell
-.venv\Scripts\python tests\check_tag_photos.py
-Remove-Item -Recurse -Force data\test\tags_backup
+Copy-Item -Recurse tests\fixtures $env:TEMP\scan_copy
+.venv\Scripts\python tools\tag_photos.py --folder $env:TEMP\scan_copy --db test --source-ref test:scan-manual
 ```
+
+| # | Do | Expect |
+|---|---|---|
+| 8.1 | Look at the window | `Location: none (not scanned)`; all 9 rows grey `(no location)`; the reason under the picture points to the Scan button |
+| 8.2 | **Scan...** → name `fixtures` → Scan; then an empty name → Scan | Red text: the ID `fixtures` is already used; then "Type a name…". The dialog stays open |
+| 8.3 | Name `Manual scan`, type `test copy` → Scan | Progress window: `1/3 Scanning` with files 9 / 9, then `2/3`, `3/3`, elapsed time; the window behind cannot be clicked. Then "Scan, verify and load done." with the scanner's summary; `Location: Manual scan`; 8 taggable rows. The terminal shows the same lines, without photo paths |
+| 8.4 | **Scan...** again | The dialog only offers "Whole location 'Manual scan'" (the folder is the location's root). Result: `9 files (0 read, 9 unchanged)` |
+| 8.5 | Type a name on a row (don't save) → **Scan...** | "Save them and scan?": Cancel does nothing; OK saves (status shows a backup), then the dialog opens |
+| 8.6 | `docker compose --profile test down neo4j-test` → **Scan...** → Scan; then `docker compose --profile test up -d neo4j-test` | Warning "Scan stopped (exit code 2), nothing loaded." with the start command |
+
+Cancel needs a folder large enough to click it in time (3000 files):
+
+```powershell
+New-Item -ItemType Directory $env:TEMP\scan_many
+1..3000 | ForEach-Object { Copy-Item tests\fixtures\no_exif.jpg "$env:TEMP\scan_many\img_$_.jpg" }
+.venv\Scripts\python tools\tag_photos.py --folder $env:TEMP\scan_many --db test --source-ref test:scan-many
+```
+
+| # | Do | Expect |
+|---|---|---|
+| 8.7 | **Scan...** → name `Many` → Scan; watch | The counter and the bar move; the elapsed time counts up |
+| 8.8 | While it scans, try to close the tagging window | "Wait until the scan has finished…"; the window stays open |
+| 8.9 | **Cancel scan** | "Scan cancelled, nothing loaded."; Location still `none (not scanned)` |
+
+## 9. Notices (missing files, replaced photos)
+In `scan_copy` from section 8, add a photo with unique content:
+
+```powershell
+Copy-Item tests\fixtures\beach_2019.jpg $env:TEMP\scan_copy\unique.jpg
+Add-Content -Path $env:TEMP\scan_copy\unique.jpg -Value "u"
+.venv\Scripts\python tools\tag_photos.py --folder $env:TEMP\scan_copy --db test --source-ref test:scan-manual
+```
+
+**Scan...** (whole location) → tag `unique.jpg` with `Dady finger` → Save → close. Then change two photos,
+delete one, open again and **Scan...** (whole location):
+
+```powershell
+Add-Content -Path $env:TEMP\scan_copy\party_2022.jpg -Value "edited"
+Add-Content -Path $env:TEMP\scan_copy\unique.jpg -Value "edited"
+Remove-Item $env:TEMP\scan_copy\no_exif.jpg
+.venv\Scripts\python tools\tag_photos.py --folder $env:TEMP\scan_copy --db test --source-ref test:scan-manual
+```
+
+| # | Do | Expect |
+|---|---|---|
+| 9.1 | Look at the window | Yellow bar: `⚠ 1 file of this location was not found by a scan…` |
+| 9.2 | Look at `party_2022.jpg` and `unique.jpg` | Persons column: `⚠ replaces a tagged photo: …` |
+| 9.3 | Click `party_2022.jpg` | Under the picture: the explanation, **Same picture (copy the tags)** (the old content is still in `fixtures`) and **Different picture (keep separate)** |
+| 9.4 | **Same picture** → then **Undo** | Names in the row and the entry field, `(same picture, tags copied: not saved yet)` and an Undo button; after Undo the warning is back and the status says `no changes` |
+| 9.5 | `unique.jpg`: the button says **move**; click it; Persons tab | Dady finger's Photos count is unchanged (+1 new photo, −1 old) |
+| 9.6 | `party_2022.jpg` → **Different picture** → Save | Both warnings and the panel are gone |
+| 9.7 | Close and open again | No warnings; the yellow bar is still there |
+| 9.8 | `Copy-Item tests\fixtures\no_exif.jpg $env:TEMP\scan_copy\` → **Scan...** (whole location) | The yellow bar is gone |
+
+## After the test
+Sections 8 and 9 add locations to `neo4j-test` and change `data/test/`. Reset the test database to the
+committed state (delete everything, restore `data/test`, load, restore the test tags; the password is taken
+from the container's `NEO4J_AUTH` and never printed), check it, and remove the copies and the test backups:
+
+```powershell
+$auth = 'export NEO4J_USERNAME="${NEO4J_AUTH%%/*}" NEO4J_PASSWORD="${NEO4J_AUTH#*/}"'
+docker exec photo_project_graph_test sh -c "$auth; echo 'MATCH (n) DETACH DELETE n;' | cypher-shell"
+git restore data/test
+docker exec photo_project_graph_test sh -c "$auth; cypher-shell -f /scripts/load.cypher --param `"file_path_root => 'file:///test/'`""
+docker exec photo_project_graph_test sh -c "$auth; cypher-shell -f /scripts/restore_tags.cypher --param `"file_path_root => 'file:///test/tags_fixture/'`""
+.venv\Scripts\python tests\check_tag_photos.py
+Remove-Item -Recurse -Force data\test\tags_backup, $env:TEMP\scan_copy, $env:TEMP\scan_many
+```
+
+`check_tag_photos.py` must end with `0 failed`. If you only ran sections 1–7, the last two commands are enough
+(`scan_copy` and `scan_many` then don't exist: remove only `data\test\tags_backup`).
