@@ -168,23 +168,24 @@ the load only adds, so loading after each scan builds up the full graph):
 
 `tools/tag_photos.py` opens a local window with two tabs. **Photos:** one row per unique photo, the
 photo on the right, and a field to type who is in it. **Persons:** every tagged name becomes a person
-(`p0001`, …) whose first/last name and birth date you fill in. Save writes `face_tags.csv` and
-`persons.csv` in the `--out` folder:
+(`p0001`, …) whose first/last name and birth date you fill in. The tool reads and writes the graph
+directly: Save writes all changes in one transaction (Person, Face, `DETECTED_IN`, `OF_PERSON`) and then
+a dated backup to `data\<db>\tags_backup\` ([ADR 0016](docs/adr/0016-graph-is-source-of-truth-for-tags.md),
+[ADR 0017](docs/adr/0017-dated-tag-backups.md)). Its **Scan...** button scans, verifies and loads the open
+folder, so new photos can be tagged right away ([ADR 0022](docs/adr/0022-scan-button-runs-scan-verify-load.md)).
 
 ```powershell
-.venv\Scripts\python tools\tag_photos.py --source <folder with photos> --out <folder for face_tags.csv and persons.csv>
+docker compose up -d neo4j-real
+.venv\Scripts\python tools\tag_photos.py --folder <folder with photos> --db real
 ```
 
-`face_tags.csv` is the form you fill in (one line per photo, names). A conversion script (Step 6,
-not built yet) turns it into the files the graph loads (`faces.csv`, `detected_in.csv`,
-`of_person.csv`: one line per person per photo). Details and why there are two kinds of files:
-[tools/tag_photos.md](tools/tag_photos.md).
+Details (the window, Save, backups and restore, notices, limits): [tools/tag_photos.md](tools/tag_photos.md).
 
 ## Exploring the graph
 
 Open Neo4j Browser (real: http://localhost:7474, test: http://localhost:7475) and run the read-only
 queries in [docs/browser-queries.md](docs/browser-queries.md): overview, storage locations,
-duplicates, Photos by date and place, and (after Step 6) people and faces.
+duplicates, Photos by date and place, and people and faces.
 
 ## Cleaning up
 
@@ -285,6 +286,9 @@ something for you to decide add their section there.
   the graph holds only `test:fixtures` and `data/test/` has no uncommitted changes. **Be aware:** it scans copies
   of the fixtures as extra locations and at the end **resets the test database** (deletes all nodes,
   `git restore data/test`, loads `data/test/`, restores `tags_fixture/`). It never touches `neo4j-real`.
+- **Reset the test database** to the committed state by hand (e.g. after the manual checklist, or when a check
+  refuses to run because of extra locations): the commands are in
+  [`tests/manual_tag_photos.md`](tests/manual_tag_photos.md), "After the test".
 
 ## License
 

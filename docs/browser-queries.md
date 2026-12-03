@@ -138,9 +138,10 @@ RETURN f.path, ph.latitude, ph.longitude, ph.datetime_taken;
 
 ---
 
-## 4. People and faces (after Step 6)
+## 4. People and faces
 
-These return nothing until persons and face tags are loaded (roadmap Step 6).
+Persons and tags are written by the tagging window (`tools/tag_photos.py`) or restored from a backup with
+`restore_tags.cypher` (test data: `data/test/tags_fixture/`, 10 persons, 18 faces). These return nothing before that.
 
 ### 4.1 People with the Photos they appear in
 ```cypher
@@ -156,4 +157,40 @@ WHERE ph.person_count >= 2
 MATCH p = (:Person)<-[:OF_PERSON]-(:Face)-[:DETECTED_IN]->(ph)
 RETURN p;
 ```
-`person_count` is recomputed at the end of every load (`load.cypher`, AGGREGATE block).
+`person_count` is recomputed at the end of every load (`load.cypher`, AGGREGATE block) and by every Save in
+the tagging window.
+
+### 4.3 Check: Faces not linked to a Photo or a Person (should be empty)
+```cypher
+MATCH (fa:Face)
+WHERE NOT EXISTS { (fa)-[:DETECTED_IN]->(:Photo) }
+   OR NOT EXISTS { (fa)-[:OF_PERSON]->(:Person) }
+RETURN fa.face_id AS face_id,
+       EXISTS { (fa)-[:DETECTED_IN]->(:Photo) } AS has_photo,
+       EXISTS { (fa)-[:OF_PERSON]->(:Person) } AS has_person;
+```
+Every Face is in exactly one Photo and is exactly one Person
+([ADR 0015](adr/0015-persons-and-faces-from-manual-tags.md)), so this must return no rows. A row means the graph
+was changed outside the tagging window. `EXISTS { pattern }` is true when the pattern has at least one match.
+https://neo4j.com/docs/cypher-manual/current/subqueries/existential/
+
+### 4.4 Persons in no photo (table)
+```cypher
+MATCH (pe:Person)
+WHERE NOT EXISTS { (pe)<-[:OF_PERSON]-(:Face) }
+RETURN pe.person_id AS person_id, pe.fullname AS fullname, pe.birth_date AS birth_date
+ORDER BY person_id;
+```
+The persons the Persons tab shows with `0 ⚠`. Delete them in the tagging window (Delete person), not with a query:
+the birth date may be the only copy.
+
+### 4.5 Persons without a birth date (table)
+```cypher
+MATCH (pe:Person)
+WHERE pe.birth_date IS NULL
+RETURN pe.person_id AS person_id, pe.fullname AS fullname,
+       COUNT { (pe)<-[:OF_PERSON]-(:Face) } AS photos
+ORDER BY photos DESC, person_id;
+```
+Their Faces have no `age_in_photo`. Most photos first: those are worth filling in first (Persons tab). Empty on the
+test data (all 10 test persons have a birth date).

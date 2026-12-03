@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-03 · **Resume at:** Step 6H2 docs (plan below).
+**Last updated:** 2026-12-03 · **Resume at:** Step 7 (three test Cypher queries); not planned in detail yet.
 
 ## Steps
 
@@ -11,7 +11,7 @@
 | 3 | Commit importer script unchanged, then edit it (File sha256/size/name + indexes, relationship dates, recomputed aggregates) | ✅ Done (`26eda1a`, `a2f206c`) |
 | 4 | Python venv + synthetic fixtures with expected values | ✅ Done (`3cb7249`, `816392b`) |
 | 5 | `scan_photos.py`, test container, test load + checks | ✅ Done (2026-11-29) |
-| 6 | Tagging window that reads and writes the graph (ADR 0016), Scan button, load changes | 🔶 In progress |
+| 6 | Tagging window that reads and writes the graph (ADR 0016), Scan button, load changes | ✅ Done (2026-12-03) |
 | 7 | Three test Cypher queries (person at an age, two people together, Photos with > 1 File) | ⬜ To do |
 
 ## Decisions made for Step 5 (2026-11-29)
@@ -272,16 +272,20 @@ Revised order: model first, then test data in the graph, then the tool on top of
     bar, ⚠ warning, copy/move/keep buttons, Undo, Save), run by the user on `neo4j-test`: all passed. "After the
     test" is now a full reset (delete all, `git restore data/test`, load, restore tags, `check_tag_photos.py`:
     106 checks, 0 failed). Findings: see H1.
-- **H. Docs and close** ⬜, in two parts:
+- **H. Docs and close** ✅ (2026-12-03), in two parts:
   - **H1 window fixes** ✅ (2026-12-03): the findings of the G3 test (list below), done in code, tests and docs
     (ADR 0022 and 0023 got an "Update" note; display only). New `scan_runner.level()` / `headline()`, result window
     `show_scan_result`, status `scanned <HH:MM>, ready to tag`, notice line `rows_to_decide`. Tests:
     `check_scan_button.py` 79, `check_replaces.py` 49, `check_tag_photos.py` 106, 0 failed. Sections 8 and 9
     re-run by the user: passed; the result's detail text changed from grey to black. The ⚠ row keeps no names
     (the old names show under the picture), by the user's choice.
-  - **H2 docs** ⬜: full rewrite of `tools/tag_photos.md`, `CLAUDE.md` workflow, README (also link the reset in
-    `tests/manual_tag_photos.md` "After the test" from "Testing"), `docs/browser-queries.md` (e.g. Faces without
-    `DETECTED_IN`); final test in `neo4j-test`.
+  - **H2 docs** ✅ (2026-12-03): `tools/tag_photos.md` rewritten for the graph (run, window, tabs, Scan button,
+    notices, what Save writes, backups and restore, privacy, limits); `CLAUDE.md` workflow step 5 (tagging) and test
+    commands; README "Tagging persons" rewritten, "Reset the test database" in "Testing";
+    `docs/browser-queries.md` 4.3 Faces without Photo/Person, 4.4 persons in no photo, 4.5 persons without birth
+    date (all 0 rows on the test data). Final test on `neo4j-test`: `check_tag_photos.py` 106,
+    `check_scan_button.py` 79, `check_replaces.py` 49, 0 failed; restore recipe (delete Person/Face/Counter, restore
+    `tags_fixture/`), then `check_test_load` and `check_test_restore` as expected.
 
 ### `tag_photos.py`: things to improve (found while testing, 2026-12-01; not planned yet)
 - **Persons tab, nothing selected:** when the tab is first opened, no person is selected, so the edit
