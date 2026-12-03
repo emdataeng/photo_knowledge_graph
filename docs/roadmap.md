@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-03 · **Resume at:** Step 6H docs and close (plan below).
+**Last updated:** 2026-12-03 · **Resume at:** Step 6H2 docs (plan below).
 
 ## Steps
 
@@ -273,7 +273,12 @@ Revised order: model first, then test data in the graph, then the tool on top of
     test" is now a full reset (delete all, `git restore data/test`, load, restore tags, `check_tag_photos.py`:
     106 checks, 0 failed). Findings: see H1.
 - **H. Docs and close** ⬜, in two parts:
-  - **H1 window fixes** ⬜: the findings of the G3 test (list below).
+  - **H1 window fixes** ✅ (2026-12-03): the findings of the G3 test (list below), done in code, tests and docs
+    (ADR 0022 and 0023 got an "Update" note; display only). New `scan_runner.level()` / `headline()`, result window
+    `show_scan_result`, status `scanned <HH:MM>, ready to tag`, notice line `rows_to_decide`. Tests:
+    `check_scan_button.py` 79, `check_replaces.py` 49, `check_tag_photos.py` 106, 0 failed. Sections 8 and 9
+    re-run by the user: passed; the result's detail text changed from grey to black. The ⚠ row keeps no names
+    (the old names show under the picture), by the user's choice.
   - **H2 docs** ⬜: full rewrite of `tools/tag_photos.md`, `CLAUDE.md` workflow, README (also link the reset in
     `tests/manual_tag_photos.md` "After the test" from "Testing"), `docs/browser-queries.md` (e.g. Faces without
     `DETECTED_IN`); final test in `neo4j-test`.
@@ -295,16 +300,16 @@ Revised order: model first, then test data in the graph, then the tool on top of
   shorter retry time, or a "Saving..." message while it waits. Found in E4.
 
 ### H1: `tag_photos.py` fixes found in the G3 manual test (2026-12-03)
-- **Grey-row label (8.1):** `(no location)` next to each file name is unclear; make it explicit, e.g.
-  `(location not scanned)`.
-- **Scan dialog label (8.2):** the first input is labelled "Name"; change it to "Location name".
-- **Status line after a scan (8.3):** the message at the bottom of the window does not change after a scan.
-  It should say what to do next, e.g. "Folder scanned, please click Save."
-- **Warning in the Persons column (9.2):** `⚠ replaces a tagged photo: …` to be improved (details still to
-  be given).
-- **Result message after a scan:** show at a glance whether all is OK (e.g. a green check) or something needs
-  attention (a yellow warning sign). The message is also long; that is useful during this stage, but should be
-  shorter later.
+- ✅ **Grey-row label (8.1):** `(no location)` → `(location not scanned)`.
+- ✅ **Scan dialog label (8.2):** "Name" → "Location name".
+- ✅ **Status line after a scan (8.3):** shows `scanned <HH:MM>, ready to tag` (or what failed). Not "please click
+  Save": a scan is already loaded, Save is only for tags.
+- ✅ **Warning in the Persons column (9.2):** only `⚠`; a second line in the yellow bar:
+  `⚠ 2 photos need a decision: click each ⚠ row and read the details under the picture.`
+- ✅ **Result message after a scan:** own window with a green ✔ / yellow ⚠ / red ✖ headline (cancel is red); the
+  full text under it in small black type (grey was hard to read on the grey background).
+- Later: make the result's detail text shorter (e.g. behind a "Details" button), once it is no longer needed for
+  testing.
 
 ## Ideas for later
 - **Handle files removed from disk:** the load only adds/updates (`MERGE`), so Files that disappeared

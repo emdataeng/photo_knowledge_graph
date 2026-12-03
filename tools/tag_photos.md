@@ -26,7 +26,8 @@ the window was started with (`--db`). Then it reads the folder again, so new and
 2. **What to scan:**
    - Folder inside a location: **Whole location '\<name\>'** or **Only this folder (with its subfolders)**. The second
      choice is not shown when the folder is the location's root.
-   - Folder in no location: it becomes a **new location**. Type a **name** (required) and a **type** (optional,
+   - Folder in no location (its rows show `(location not scanned)`): it becomes a **new location**. Type a
+     **Location name** (required) and a **type** (optional,
      e.g. `external drive`). Refused, with the reason shown in red, when:
      - the name gives an ID (`storage_id`) that another location already uses;
      - the folder **contains** an existing location (nested locations would give its files two File nodes);
@@ -34,9 +35,18 @@ the window was started with (`--db`). Then it reads the folder again, so new and
 3. **Progress window:** the step (`1/3 Scanning`, `2/3 Verifying`, `3/3 Loading`), the elapsed time and, while
    scanning, files done / total with a bar. **Cancel scan** works only during step 1; then nothing is loaded.
    While the steps run, the tagging window cannot be used or closed.
-4. **Result:** a message with the scanner's summary and warnings (counts only), the verify line, and
-   "Scan, verify and load done." or what went wrong. If the load failed, cypher-shell's error lines are shown in
-   that message (never in the terminal). The terminal shows the same lines without cypher-shell's text.
+4. **Result:** a window with a coloured headline:
+   - green **✔ Scan done, all OK**: loaded, no warning;
+   - yellow **⚠ Scan done, needs attention: see below**: loaded, but some files could not be read or the scanner
+     warned (missing files, new content);
+   - red **✖ \<what went wrong\>**: cancelled, stopped or the load failed (e.g. `✖ Scan cancelled, nothing loaded.`).
+
+   Under it, in small black text: the scanner's summary and warnings (counts only), the verify line, and if the load
+   failed cypher-shell's error lines (only there, never in the terminal). OK, Enter or Esc closes it. The terminal
+   shows the same lines without cypher-shell's text.
+5. **Status line:** its last part then shows `scanned <HH:MM>, ready to tag` (or `scan cancelled, nothing loaded`,
+   `scan failed, nothing loaded`, `load failed`) until the next edit or Save. Nothing needs saving after a scan: the
+   load already wrote it to the graph; Save is only for tags.
 
 The button runs exactly these commands (`<db>` = `test` or `real`; `<container>` = `photo_project_graph_test` or
 `photo_project_graph_real`), from the project root:
@@ -66,7 +76,9 @@ Decision: [ADR 0023](../docs/adr/0023-replaced-photo-tag-decision.md). Backgroun
   read again when the window opens and after every Scan and Save.
 - **Replaced photos:** a file that kept its path but got new content (rotated, edited, or another picture saved
   under the same name) is a new photo. When the old photo has tags and no decision yet:
-  - its row shows `⚠ replaces a tagged photo: <names>` in the Persons column;
+  - its row shows `⚠` in the Persons column (after its names, if any), and a second line in the yellow bar counts
+    them: `⚠ 2 photos need a decision: click each ⚠ row and read the details under the picture.` That line
+    counts only undecided rows, so it goes away as soon as all are decided (before Save);
   - selecting it shows, under the picture, the old names and two buttons:
     **Same picture (move the tags)** or **Same picture (copy the tags)**, and **Different picture (keep separate)**.
     *Move* when no File shows the old photo any more (its tags are then deleted), *copy* when a File on a scanned

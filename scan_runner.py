@@ -194,6 +194,24 @@ def outcome(r):
                                             if r["scan_exit"] == 1 else "")
 
 
+def level(r):
+    """How the run went, for the colour of the result: 'ok' (all loaded, no warning), 'attention' (all loaded,
+    but some files were unreadable or the scanner warned, e.g. missing files or new content), 'failed'
+    (cancelled, stopped, or the load failed)."""
+    if r["cancelled"] or r["error"] or r["reached"] < 3 or not r["load_ok"]:
+        return "failed"
+    if r["scan_exit"] == 1 or any(line.startswith("WARNING:") for line in r["scan_lines"]):
+        return "attention"
+    return "ok"
+
+
+def headline(r):
+    """One short line with a mark, above the details of the result."""
+    return {"ok": "✔ Scan done, all OK",
+            "attention": "⚠ Scan done, needs attention: see below",
+            "failed": f"✖ {outcome(r)}"}[level(r)]
+
+
 def terminal_lines(r):
     """For the terminal: the scanner's and verify's own lines (counts, warnings; no paths) and the outcome.
     Never cypher-shell's error text."""

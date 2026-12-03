@@ -258,10 +258,12 @@ def check_window(driver, q, rc):
                         save_fn=lambda ch: tp.save_changes(driver, q, ch),
                         reload_fn=lambda: open_s(driver, q, rc), backup_fn=lambda: (None, []))
         win.update()
-        check("notice bar shown", (bool(app.notice.winfo_manager()), app.notice.cget("text")),
-              (True, '⚠ 1 file of this location was not found by a scan. See docs/cleaning-up.md, "Missing files".'))
+        missing_line = '⚠ 1 file of this location was not found by a scan. See docs/cleaning-up.md, "Missing files".'
+        decide_line = "⚠ 1 photo needs a decision: click each ⚠ row and read the details under the picture."
+        check("notice bar shown, both lines", (bool(app.notice.winfo_manager()), app.notice.cget("text")),
+              (True, f"{missing_line}\n{decide_line}"))
         rid = row_of(app.s, "unique_conflict.jpg")
-        check("warning in the Persons cell", app.table.set(rid, "persons"), "⚠ replaces a tagged photo: sister finger")
+        check("warning in the Persons cell: only ⚠", app.table.set(rid, "persons"), "⚠")
         app.table.selection_set(rid)
         win.update()
         check("panel buttons", buttons(app.replace_frame),
@@ -272,21 +274,29 @@ def check_window(driver, q, rc):
         check("after decide: cell, entry, Undo button", (app.table.set(rid, "persons"), app.entry.get(),
                                                         buttons(app.replace_frame)),
               ("sister finger  (same picture, tags copied: not saved yet)", "sister finger", ["Undo"]))
+        check("after decide: decision line gone from the bar", app.notice.cget("text"), missing_line)
         app.undo_replace(entry)
         win.update()
-        check("after Undo: warning again, not dirty", (app.table.set(rid, "persons"), app.s.is_dirty()),
-              ("⚠ replaces a tagged photo: sister finger", False))
+        check("after Undo: warning and decision line again, not dirty",
+              (app.table.set(rid, "persons"), app.notice.cget("text"), app.s.is_dirty()),
+              ("⚠", f"{missing_line}\n{decide_line}", False))
         other = row_of(app.s, "city_2021.jpg")
         app.table.selection_set(other)
         win.update()
         check("row without replacement: panel hidden", bool(app.replace_frame.winfo_manager()), False)
 
-        print("E2. Missing file back: bar hidden after a scan")
+        print("E2. Missing file back: missing line gone after a scan; bar hidden once nothing is left to decide")
         shutil.copy(FIXTURES / "no_exif.jpg", rc / "no_exif.jpg")
         scan(rc, "Replace check", REF)
         app.reload()
         win.update()
-        check("notice bar hidden", (app.info["missing"], bool(app.notice.winfo_manager())), (0, False))
+        check("missing line gone, decision line stays", (app.info["missing"], app.notice.cget("text")),
+              (0, decide_line))
+        app.table.selection_set(rid)
+        win.update()
+        app.decide_replace(entry_of(app.s, rid), False)
+        win.update()
+        check("decided: bar hidden", bool(app.notice.winfo_manager()), False)
     finally:
         win.destroy()
 

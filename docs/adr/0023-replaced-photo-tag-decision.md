@@ -94,3 +94,10 @@ the "find it" queries also return `tags_decision`.
   nothing is lost that matters to the tags. A full Neo4j dump keeps them.
 - The old Photo's picture cannot be shown in the window (its bytes are gone, or on another location), only its names.
 - The test fixtures have no `REPLACES`; tests build one on a copy of the fixtures, as in 6F3.
+
+## Update (2026-12-03, roadmap 6H1)
+Display only, after the manual test; the decision itself is unchanged. A pending replacement's row shows only `⚠` in
+the Persons column (after its names, if any) instead of `⚠ replaces a tagged photo: <names>` (§2); the old names
+stay in the panel under the picture. The yellow bar (§1) gets a second line while rows are undecided:
+`⚠ 2 photos need a decision: click each ⚠ row and read the details under the picture.` It counts rows with a
+replacement not yet decided in the window, so it goes away when all are decided, before Save.

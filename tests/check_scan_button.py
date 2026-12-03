@@ -155,6 +155,22 @@ def check_commands():
     check("progress lines at files 1, 5, 7, 10", [sr.parse_progress(ln)[0] for ln in lines], [1, 5, 7, 10])
     check("progress line format", lines[-1], "Progress: 10 / 10 files (5 unchanged)")
 
+    print("A1b. Result colour (level) and headline")
+    loaded = dict(sr.new_result(), reached=3, load_ok=True, scan_exit=0, verify_ok=True, scan_lines=["Scan x: 9 files"])
+    cases = [("all loaded", loaded, "ok", "✔ Scan done, all OK"),
+             ("scanner warning", dict(loaded, scan_lines=["WARNING: 1 file was not found"]), "attention",
+              "⚠ Scan done, needs attention: see below"),
+             ("unreadable files (exit 1)", dict(loaded, scan_exit=1), "attention",
+              "⚠ Scan done, needs attention: see below"),
+             ("load failed", dict(loaded, load_ok=False, load_exit=1), "failed",
+              "✖ Load failed (exit code 1). Running the scan again is safe (load.cypher uses MERGE)."),
+             ("scan stopped", dict(sr.new_result(), reached=1, scan_exit=2), "failed",
+              "✖ Scan stopped (exit code 2), nothing loaded."),
+             ("cancelled", dict(sr.new_result(), reached=1, cancelled=True), "failed",
+              "✖ Scan cancelled, nothing loaded.")]
+    for label, r, want_level, want_headline in cases:
+        check(f"level and headline: {label}", (sr.level(r), sr.headline(r)), (want_level, want_headline))
+
     print("A2. scan_command_for (choices of the Scan dialog)")
     info = {"location": {"name": "Photos", "type": "external drive"}, "root": Path("E:/Photos")}
     whole = tp.scan_command_for("test", Path("E:/Photos/2019"), info, "whole")
@@ -332,9 +348,10 @@ def check_window(driver, q, tmp):
     fx = tmp / "new"
     shutil.copytree(FIXTURES, fx)
     shown = []
-    original = (tp.messagebox.showinfo, tp.messagebox.showwarning)
+    original = (tp.messagebox.showinfo, tp.messagebox.showwarning, tp.show_scan_result)
     tp.messagebox.showinfo = lambda title, text: shown.append(("info", text))
     tp.messagebox.showwarning = lambda title, text: shown.append(("warning", text))
+    tp.show_scan_result = lambda parent, r: shown.append((sr.level(r), sr.headline(r)))
     win = tk.Tk()
     win.withdraw()
     try:
@@ -344,6 +361,8 @@ def check_window(driver, q, tmp):
                         backup_fn=lambda: (None, []), source_ref="test:scan-new")
         check("before: location label, greyed out rows", (app.location_var.get(), app.s.editable(
             next(iter(app.s.rows)))), ("none (not scanned)", False))
+        check("before: row label", app.table.item(next(iter(app.s.rows)), "values")[0].endswith("(location not scanned)"),
+              True)
         app.ask_scan_command = lambda: tp.scan_command_for("test", fx, app.info, "new", "Scan new", "",
                                                           "test:scan-new")
         app.scan()
@@ -359,14 +378,15 @@ def check_window(driver, q, tmp):
             time.sleep(0.02)
         check("after: not busy, buttons enabled", (app.busy, {str(b["state"]) for b in app.action_buttons}),
               (False, {"normal"}))
-        check("result message", (shown[-1][0], shown[-1][1].splitlines()[0]), ("info", "Scan, verify and load done."))
+        check("result window: green, headline", shown[-1], ("ok", "✔ Scan done, all OK"))
+        check("status after the scan", app.status.get().split("|")[-1].strip().endswith(", ready to tag"), True)
         check("folder read again: label and rows", (app.location_var.get(), len(app.s.rows),
                                                     {r["kind"] for r in app.s.rows.values()}),
               ("Scan new", 8, {"photo"}))
         check("photo table refilled", len(app.table.get_children()), 8)
         check("location without type has no type", location(driver, "scan-new")["type"], None)
     finally:
-        tp.messagebox.showinfo, tp.messagebox.showwarning = original
+        tp.messagebox.showinfo, tp.messagebox.showwarning, tp.show_scan_result = original
         win.destroy()
 
 

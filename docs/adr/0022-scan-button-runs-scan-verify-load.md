@@ -127,3 +127,16 @@ asks **Save and scan** / **Cancel**.
   on `neo4j-test`.
 - In test mode (`--source-ref test:fixtures`) the open folder is always the location root, so "Only this folder"
   can only be tested headless, not in the window.
+
+## Update (2026-12-03, roadmap 6H1)
+Display only, after the manual test; what is shown (§6) is unchanged.
+- **Result window:** a small window of the tool's own instead of a standard message box, because a message box has
+  only the info, warning, error and question icons (https://docs.python.org/3/library/tkinter.messagebox.html). A
+  coloured headline on top, the §6 text under it in small black type. The colour comes from `scan_runner.level()`:
+  green `✔ Scan done, all OK` (loaded, no warning); yellow `⚠ Scan done, needs attention: see below` (loaded, but
+  the scanner exited 1 or printed a `WARNING:` line); red `✖ <outcome>` (cancelled, stopped, or the load failed; a
+  cancel is red too, because nothing was loaded).
+- **Status line:** after a scan its last part shows `scanned <HH:MM>, ready to tag`, or `scan cancelled, nothing
+  loaded` / `scan failed, nothing loaded` / `load failed`, until the next edit or Save. A scan needs no Save.
+- **Dialog (§5):** the name field is labelled "Location name"; rows of a folder in no location show
+  `(location not scanned)` instead of `(no location)`.

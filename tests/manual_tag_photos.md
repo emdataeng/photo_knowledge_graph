@@ -100,12 +100,12 @@ Copy-Item -Recurse tests\fixtures $env:TEMP\scan_copy
 
 | # | Do | Expect |
 |---|---|---|
-| 8.1 | Look at the window | `Location: none (not scanned)`; all 9 rows grey `(no location)`; the reason under the picture points to the Scan button |
-| 8.2 | **Scan...** → name `fixtures` → Scan; then an empty name → Scan | Red text: the ID `fixtures` is already used; then "Type a name…". The dialog stays open |
-| 8.3 | Name `Manual scan`, type `test copy` → Scan | Progress window: `1/3 Scanning` with files 9 / 9, then `2/3`, `3/3`, elapsed time; the window behind cannot be clicked. Then "Scan, verify and load done." with the scanner's summary; `Location: Manual scan`; 8 taggable rows. The terminal shows the same lines, without photo paths |
-| 8.4 | **Scan...** again | The dialog only offers "Whole location 'Manual scan'" (the folder is the location's root). Result: `9 files (0 read, 9 unchanged)` |
+| 8.1 | Look at the window | `Location: none (not scanned)`; all 9 rows grey `(location not scanned)`; the reason under the picture points to the Scan button |
+| 8.2 | **Scan...** → Location name `fixtures` → Scan; then an empty Location name → Scan | The first field is labelled `Location name (required):`. Red text: the ID `fixtures` is already used; then "Type a name…". The dialog stays open |
+| 8.3 | Location name `Manual scan`, type `test copy` → Scan | Progress window: `1/3 Scanning` with files 9 / 9, then `2/3`, `3/3`, elapsed time; the window behind cannot be clicked. Then the result window with a green headline `✔ Scan done, all OK` and the scanner's summary in small black text under it; OK, Enter or Esc closes it. `Location: Manual scan`; 8 taggable rows; status ends with `scanned <HH:MM>, ready to tag`. The terminal shows the same lines, without photo paths |
+| 8.4 | **Scan...** again | The dialog only offers "Whole location 'Manual scan'" (the folder is the location's root). Result: green, `9 files (0 read, 9 unchanged)` |
 | 8.5 | Type a name on a row (don't save) → **Scan...** | "Save them and scan?": Cancel does nothing; OK saves (status shows a backup), then the dialog opens |
-| 8.6 | `docker compose --profile test down neo4j-test` → **Scan...** → Scan; then `docker compose --profile test up -d neo4j-test` | Warning "Scan stopped (exit code 2), nothing loaded." with the start command |
+| 8.6 | `docker compose --profile test down neo4j-test` → **Scan...** → Scan; then `docker compose --profile test up -d neo4j-test` | Result window with a red headline `✖ Scan stopped (exit code 2), nothing loaded.` and the start command under it; status ends with `scan failed, nothing loaded` |
 
 Cancel needs a folder large enough to click it in time (3000 files):
 
@@ -119,7 +119,7 @@ New-Item -ItemType Directory $env:TEMP\scan_many
 |---|---|---|
 | 8.7 | **Scan...** → name `Many` → Scan; watch | The counter and the bar move; the elapsed time counts up |
 | 8.8 | While it scans, try to close the tagging window | "Wait until the scan has finished…"; the window stays open |
-| 8.9 | **Cancel scan** | "Scan cancelled, nothing loaded."; Location still `none (not scanned)` |
+| 8.9 | **Cancel scan** | Red headline `✖ Scan cancelled, nothing loaded.`; Location still `none (not scanned)`; status ends with `scan cancelled, nothing loaded` |
 
 ## 9. Notices (missing files, replaced photos)
 In `scan_copy` from section 8, add a photo with unique content:
@@ -142,14 +142,14 @@ Remove-Item $env:TEMP\scan_copy\no_exif.jpg
 
 | # | Do | Expect |
 |---|---|---|
-| 9.1 | Look at the window | Yellow bar: `⚠ 1 file of this location was not found by a scan…` |
-| 9.2 | Look at `party_2022.jpg` and `unique.jpg` | Persons column: `⚠ replaces a tagged photo: …` |
+| 9.1 | Look at the result window, then the main window | Result: yellow headline `⚠ Scan done, needs attention: see below`, with the scanner's WARNING lines. Yellow bar, two lines: `⚠ 1 file of this location was not found by a scan…` and `⚠ 2 photos need a decision: click each ⚠ row and read the details under the picture.` |
+| 9.2 | Look at `party_2022.jpg` and `unique.jpg` | Persons column: only `⚠` (the new content has no names yet; the old photo's names are shown under the picture when you click the row) |
 | 9.3 | Click `party_2022.jpg` | Under the picture: the explanation, **Same picture (copy the tags)** (the old content is still in `fixtures`) and **Different picture (keep separate)** |
-| 9.4 | **Same picture** → then **Undo** | Names in the row and the entry field, `(same picture, tags copied: not saved yet)` and an Undo button; after Undo the warning is back and the status says `no changes` |
+| 9.4 | **Same picture** → then **Undo** | Names in the row and the entry field, `(same picture, tags copied: not saved yet)` and an Undo button; the bar says `1 photo needs a decision`. After Undo the `⚠` is back, the bar says `2 photos` again and the status ends with `scanned <HH:MM>, ready to tag` (no unsaved changes) |
 | 9.5 | `unique.jpg`: the button says **move**; click it; Persons tab | Dady finger's Photos count is unchanged (+1 new photo, −1 old) |
-| 9.6 | `party_2022.jpg` → **Different picture** → Save | Both warnings and the panel are gone |
-| 9.7 | Close and open again | No warnings; the yellow bar is still there |
-| 9.8 | `Copy-Item tests\fixtures\no_exif.jpg $env:TEMP\scan_copy\` → **Scan...** (whole location) | The yellow bar is gone |
+| 9.6 | `party_2022.jpg` → **Different picture** → Save | Both `⚠`, the panel and the bar's decision line are gone; status `saved, backup …` |
+| 9.7 | Close and open again | No `⚠` in the rows; the yellow bar is still there, with the missing-files line only |
+| 9.8 | `Copy-Item tests\fixtures\no_exif.jpg $env:TEMP\scan_copy\` → **Scan...** (whole location) | Green result; the yellow bar is gone |
 
 ## After the test
 Sections 8 and 9 add locations to `neo4j-test` and change `data/test/`. Reset the test database to the

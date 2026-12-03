@@ -76,6 +76,9 @@ REASON_NO_LOCATION = ("This folder is not inside any scanned storage location. U
 REASON_NOT_SCANNED = "Not scanned yet: this file is not in the graph. Use the Scan button before tagging."
 REASON_CHANGED = "Changed since the last scan (file size differs). Use the Scan button before tagging."
 REASON_UNREADABLE = "This file cannot be read."
+# Shown after the file name of a greyed-out row.
+KIND_LABEL = {"no_location": "location not scanned", "not_scanned": "not scanned", "changed": "changed",
+              "unreadable": "unreadable"}
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +348,10 @@ class TagSession:
     def pending(self, rid):
         """Replacements of this row still to decide."""
         return [e for e in self.replacements(rid) if self.decision(rid, e) is None]
+
+    def rows_to_decide(self):
+        """How many photo rows still have a replacement to decide (the notice line, H1)."""
+        return sum(1 for rid in self.rows if self.pending(rid))
 
     def old_person_ids(self, entry):
         """The old Photo's persons, alphabetically (as names are shown on open)."""
@@ -647,6 +654,35 @@ def backup_tags(driver, queries, root):
 # ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
+RESULT_COLOURS = {"ok": ("#d9f2d9", "#1e5e1e"), "attention": ("#fff3c4", "#5c4400"),
+                  "failed": ("#f8d7d7", "#7a1f1f")}  # (background, text)
+
+
+def show_scan_result(parent, result):
+    """The Scan button's result: a coloured headline (green ✔ / yellow ⚠ / red ✖, scan_runner.level) above the
+    full text (scan_runner.window_text). Our own window, because a standard message box only has the info,
+    warning, error and question icons: https://docs.python.org/3/library/tkinter.messagebox.html.
+    Waits until it is closed: https://www.tcl-lang.org/man/tcl8.6/TkCmd/tkwait.htm"""
+    win = tk.Toplevel(parent)
+    win.title("Scan")
+    win.transient(parent)
+    win.resizable(False, False)
+    bg, fg = RESULT_COLOURS[scan_runner.level(result)]
+    tk.Label(win, text=scan_runner.headline(result), bg=bg, fg=fg, font=("", 11, "bold"), anchor="w",
+             justify="left", padx=14, pady=10).pack(fill="x")
+    frame = ttk.Frame(win, padding=14)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text=scan_runner.window_text(result), foreground="black", font=("", 8), justify="left",
+              wraplength=640).pack(anchor="w")
+    ok = ttk.Button(frame, text="OK", command=win.destroy)
+    ok.pack(anchor="e", pady=(10, 0))
+    ok.focus_set()
+    win.bind("<Return>", lambda e: win.destroy())
+    win.bind("<Escape>", lambda e: win.destroy())
+    win.grab_set()  # https://www.tcl-lang.org/man/tcl8.6/TkCmd/grab.htm
+    parent.wait_window(win)
+
+
 class ProgressWindow:
     """Shown while the Scan button's steps run (ADR 0022 §3): step, elapsed time, files done / total during the
     scan, and Cancel during the scan step only. It takes all input (grab), so nothing else can be started.
@@ -729,6 +765,7 @@ class TagApp:
         self.action_buttons = []          # Save and Scan buttons, disabled while a scan runs
         self.saved_once = False
         self.backup_text = ""
+        self.scan_text = ""  # set by finish_scan, e.g. "scanned 14:32, ready to tag"; cleared by Save
         self.current = None               # row id shown on the right
         self.current_person = None        # person_id in the Persons editor
         self.pil_image = None
@@ -748,8 +785,10 @@ class TagApp:
         self.location_var = tk.StringVar(value=info["text"])
         ttk.Label(top, textvariable=self.location_var).pack(side="left", padx=(4, 0))
         self.top_frame = top
-        # Yellow notice under the top line when the location has missing Files (ADR 0023 §1); shown by update_notice.
-        self.notice = tk.Label(root, text="", bg="#fff3c4", fg="#5c4400", anchor="w", padx=8, pady=4)
+        # Yellow notice under the top line: missing Files (ADR 0023 §1) and photos that need a decision;
+        # shown by update_notice.
+        self.notice = tk.Label(root, text="", bg="#fff3c4", fg="#5c4400", anchor="w", justify="left",
+                               padx=8, pady=4)
 
         # Bottom: status line.
         self.status = tk.StringVar()
@@ -824,7 +863,7 @@ class TagApp:
         row = self.s.rows[rid]
         name = row["paths"][0].name
         if row["kind"] != "photo":
-            return f"{name}  ({row['kind'].replace('_', ' ')})"
+            return f"{name}  ({KIND_LABEL[row['kind']]})"
         return f"{name} ({len(row['paths'])})" if len(row["paths"]) > 1 else name
 
     def persons_cell(self, rid):
@@ -835,8 +874,8 @@ class TagApp:
         extra = []
         for entry in self.s.replacements(rid):  # ADR 0023
             decision = self.s.decision(rid, entry)
-            extra.append(f"({DECISION_TEXT[decision]}: not saved yet)" if decision else
-                         f"⚠ replaces a tagged photo: {self.s.old_names_text(entry)}")
+            extra.append(f"({DECISION_TEXT[decision]}: not saved yet)" if decision else "⚠")
+        extra = list(dict.fromkeys(extra))  # one ⚠ per row, also with several replacements
         return "  ".join([text] + extra) if text else "  ".join(extra)
 
     def on_select(self, _event=None):
@@ -932,6 +971,7 @@ class TagApp:
         self.table.set(self.current, "persons", self.persons_cell(self.current))
         self.refresh_persons_table()  # "Photos" counts change with a move
         self.refresh_replace_panel()
+        self.update_notice()
 
     def decide_replace(self, entry, same):
         if self.busy or self.current is None:
@@ -947,12 +987,24 @@ class TagApp:
         if self.s.undo(self.current, entry):
             self.after_replace_change()
 
-    def update_notice(self):
-        """Yellow bar when the location has Files a scan did not find (ADR 0023 §1). Count only."""
+    def notice_lines(self):
+        """The yellow bar's lines: Files a scan did not find (ADR 0023 §1, count only) and photos whose
+        replaced photo still needs a decision (the ⚠ rows)."""
+        lines = []
         n = self.info.get("missing", 0)
         if n:
             files = "1 file of this location was" if n == 1 else f"{n} files of this location were"
-            self.notice.config(text=f"⚠ {files} not found by a scan. See docs/cleaning-up.md, \"Missing files\".")
+            lines.append(f"⚠ {files} not found by a scan. See docs/cleaning-up.md, \"Missing files\".")
+        n = self.s.rows_to_decide()
+        if n:
+            photos = "1 photo needs" if n == 1 else f"{n} photos need"
+            lines.append(f"⚠ {photos} a decision: click each ⚠ row and read the details under the picture.")
+        return lines
+
+    def update_notice(self):
+        lines = self.notice_lines()
+        if lines:
+            self.notice.config(text="\n".join(lines))
             self.notice.pack(side="top", fill="x", after=self.top_frame)
         else:
             self.notice.pack_forget()
@@ -1111,6 +1163,7 @@ class TagApp:
                                                   "are still in the window.")
             return False
         self.saved_once = True
+        self.scan_text = ""  # the status shows the latest of Save and Scan
         self.backup_text = self.run_backup()
         self.reload()
         return True
@@ -1189,7 +1242,7 @@ class TagApp:
                                   f"scanned as a whole and loaded into the {self.db} database.").pack(anchor="w")
             fields = ttk.Frame(frame)
             fields.pack(anchor="w", pady=(8, 0))
-            for row, (label, var) in enumerate((("Name (required):", name_var),
+            for row, (label, var) in enumerate((("Location name (required):", name_var),
                                                 ("Type (optional, e.g. external drive):", type_var))):
                 ttk.Label(fields, text=label).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=2)
                 field = ttk.Entry(fields, textvariable=var, width=32)
@@ -1272,9 +1325,16 @@ class TagApp:
             except (Neo4jError, ServiceUnavailable, OSError) as e:
                 messagebox.showerror("Scan", f"Reading the folder again from the {self.db} database failed "
                                              f"({type(e).__name__}). Close the window and open the folder again.")
+        if scan_runner.level(result) != "failed":
+            self.scan_text = f"scanned {time.strftime('%H:%M')}, ready to tag"
+        elif result["cancelled"]:
+            self.scan_text = "scan cancelled, nothing loaded"
+        elif result["reached"] == 3:
+            self.scan_text = "load failed"
+        else:
+            self.scan_text = "scan failed, nothing loaded"
         self.update_status()
-        done = result["reached"] == 3 and result["load_ok"]
-        (messagebox.showinfo if done else messagebox.showwarning)("Scan", scan_runner.window_text(result))
+        show_scan_result(self.root, result)
 
     def on_close(self):
         if self.busy:
@@ -1299,8 +1359,8 @@ class TagApp:
         grey = sum(1 for r in rows if r["kind"] != "photo")
         tagged = sum(1 for pids in self.s.tags.values() if pids)
         no_birth = sum(1 for p in self.s.persons.values() if not p["birth_date"])
-        state = ("unsaved changes" if self.s.is_dirty()
-                 else f"saved, {self.backup_text}" if self.saved_once else "no changes")
+        state = ("unsaved changes" if self.s.is_dirty() else self.scan_text
+                 or (f"saved, {self.backup_text}" if self.saved_once else "no changes"))
         self.status.set(f"{photos} photos, {tagged} tagged, {grey} greyed out  |  {len(self.s.persons)} persons, "
                         f"{no_birth} without birth date  |  {self.db} database  |  {state}")
 

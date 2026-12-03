@@ -156,8 +156,8 @@ ORDER BY path;
 
 ### What you can do: in the tagging window
 Open the folder in the tagging window (`tools/tag_photos.py`). A photo whose old Photo has tags (tagged by hand)
-and no decision yet shows `⚠ replaces a tagged photo: <names>` in its Persons column. Select it: under the
-picture you see the old Photo's names and two buttons
+and no decision yet shows `⚠` in its Persons column, and the yellow bar at the top says how many photos need a
+decision. Select the row: under the picture you see the old Photo's names and two buttons
 ([ADR 0023](adr/0023-replaced-photo-tag-decision.md)):
 
 | Button | Use it when | What Save does |
