@@ -163,8 +163,8 @@ def connect_to_test():
 # ---------------------------------------------------------------------------
 def check_reading(driver, q):
     print("A. Reading the fixtures folder")
-    s, location_text, warning = tp.open_folder(driver, q, FIXTURES, SOURCE_REF)
-    check("location", (location_text, warning), ("fixtures", None))
+    s, info = tp.open_folder(driver, q, FIXTURES, SOURCE_REF)
+    check("location", (info["text"], info["warning"]), ("fixtures", None))
     check("counter read on open", s.counter_last, 10)
     check("all rows taggable photos", {r["kind"] for r in s.rows.values()}, {"photo"})
     check("8 photo rows (duplicate grouped)", len(s.rows), 8)
@@ -203,8 +203,8 @@ def check_reading(driver, q):
         check("greyed out row cannot be tagged", (s2.editable(rid), s2.set_names(rid, "Someone")), (False, False))
 
     print("A3. A folder in no scanned location (real drive serial; only the test location exists)")
-    s3, text3, _ = tp.open_folder(driver, q, FIXTURES)
-    check("location", text3, "none (not scanned)")
+    s3, info3 = tp.open_folder(driver, q, FIXTURES)
+    check("location", info3["text"], "none (not scanned)")
     check("all 9 files greyed out, no_location", (len(s3.rows), {r["kind"] for r in s3.rows.values()}),
           (9, {"no_location"}))
 
@@ -440,9 +440,9 @@ def check_window(driver, q):
     reset(driver)
     win = tk.Tk()
     win.withdraw()
-    app = tp.TagApp(win, FIXTURES, "test", "fixtures", open_s(driver, q),
+    app = tp.TagApp(win, FIXTURES, "test", *tp.open_folder(driver, q, FIXTURES, SOURCE_REF),
                     save_fn=lambda ch: tp.save_changes(driver, q, ch),
-                    reload_fn=lambda: open_s(driver, q),
+                    reload_fn=lambda: tp.open_folder(driver, q, FIXTURES, SOURCE_REF),
                     backup_fn=lambda: tp.backup_tags(driver, q, BACKUP_CHECK))
     rid = row_of(app.s, "no_exif.jpg")
     app.table.selection_set(rid)

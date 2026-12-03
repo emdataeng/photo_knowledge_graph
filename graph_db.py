@@ -11,9 +11,11 @@ from neo4j import GraphDatabase
 from neo4j.exceptions import AuthError, ServiceUnavailable
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688
-    "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real"},
-    "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test"},
+DATABASES = {  # compose.yaml: neo4j-real publishes 7687, neo4j-test publishes 7688; container_name as there
+    "real": {"uri": "bolt://localhost:7687", "start": "docker compose up -d neo4j-real",
+             "container": "photo_project_graph_real"},
+    "test": {"uri": "bolt://localhost:7688", "start": "docker compose --profile test up -d neo4j-test",
+             "container": "photo_project_graph_test"},
 }
 DATABASE_NAME = "neo4j"  # the default database of Neo4j Community
 

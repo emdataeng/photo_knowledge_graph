@@ -21,10 +21,14 @@ Files of the scope that are no longer on disk are counted as missing (load.cyphe
 file whose content changed is counted (load.cypher links new and old Photo with REPLACES).
 Both give a warning pointing to docs/cleaning-up.md.
 
+Progress (ADR 0022): while reading, a line "Progress: <done> / <total> files (<n> unchanged)" is printed for
+the first file, then at most every 2 seconds, and for the last file. The tagging window's Scan button reads
+these lines to show a progress bar.
+
 Privacy: the terminal shows counts and file names of the CSVs only. Per-file details go to
 <out>/scan_errors.log, with paths relative to --source. Absolute paths are never written.
 
-Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019, 0020, 0021.
+Decisions: docs/adr/0004, 0006, 0010, 0011, 0012, 0019, 0020, 0021, 0022.
 """
 
 import argparse
@@ -37,6 +41,7 @@ import re
 import secrets
 import shutil
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -83,6 +88,8 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MANIFEST = "scan_manifest.json"
 LOG = "scan_errors.log"
 TMP_DIR = ".tmp"
+PROGRESS_PREFIX = "Progress: "  # tools/tag_photos.py recognises progress lines by this start (ADR 0022)
+PROGRESS_INTERVAL = 2.0  # seconds between progress lines
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +340,34 @@ def count_rows(path):
 
 
 # ---------------------------------------------------------------------------
+# Progress (ADR 0022 §3a)
+# ---------------------------------------------------------------------------
+def progress_line(done, total, unchanged):
+    return f"{PROGRESS_PREFIX}{done} / {total} files ({unchanged} unchanged)"
+
+
+class Progress:
+    """Prints a progress line for the first file, then at most every PROGRESS_INTERVAL seconds, and for the
+    last file. Counts only, never paths. flush=True, so a program reading the output gets each line at once:
+    https://docs.python.org/3/library/functions.html#print
+    clock and write can be replaced in tests (time.monotonic never goes back:
+    https://docs.python.org/3/library/time.html#time.monotonic)."""
+
+    def __init__(self, total, clock=time.monotonic, write=None):
+        self.total = total
+        self.clock = clock
+        self.write = write or (lambda line: print(line, flush=True))
+        self.last = None  # clock value of the last line printed
+
+    def update(self, done, unchanged):
+        """Call after each file (also one that could not be read); done counts from 1."""
+        now = self.clock()
+        if done == 1 or done == self.total or now - self.last >= PROGRESS_INTERVAL:
+            self.write(progress_line(done, self.total, unchanged))
+            self.last = now
+
+
+# ---------------------------------------------------------------------------
 # Scan
 # ---------------------------------------------------------------------------
 def scan(args):
@@ -366,7 +401,9 @@ def scan(args):
     files, photos, file_of, stored_on = [], {}, [], []
     errors = unreadable = read = unchanged = 0
     new_content, seen = [], set()
-    for path in find_images(source, scope):
+    paths = find_images(source, scope)  # listed first, so the total is known for the progress lines
+    progress = Progress(len(paths))
+    for done, path in enumerate(paths, start=1):
         rel = path.relative_to(source).as_posix()
         known = graph_files.get(rel)
         try:
@@ -380,6 +417,7 @@ def scan(args):
         except OSError as e:
             errors += 1  # not in the CSVs: the load marks a known File missing (docs/cleaning-up.md)
             log_lines.append(f"ERROR {rel}: cannot read file ({type(e).__name__})")
+            progress.update(done, unchanged)
             continue
         seen.add(rel)
         if same:
@@ -403,6 +441,7 @@ def scan(args):
                 log_lines.append(f"NOTE {rel}: {problem}; EXIF fields left empty")
             photos[digest] = {"photo_id": digest, "datetime_taken": taken, "latitude": lat,
                               "longitude": lon, "scan_id": scan_id}
+        progress.update(done, unchanged)
 
     missing = sorted(p for p in graph_files if p not in seen)
     log_lines += [f"NEW CONTENT {rel}: old Photo kept, linked with REPLACES" for rel in new_content]

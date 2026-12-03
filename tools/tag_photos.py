@@ -16,6 +16,8 @@ Test example (the fixtures are scanned with source_ref "test:fixtures", not a dr
   counter in the graph, so a deleted person_id is never reused (ADR 0018).
 - After each Save all tags are backed up to data\\<db>\\tags_backup\\<UTC time>\\ (five CSVs that
   restore_tags.cypher reads); unchanged backups are skipped, the last 30 are kept (ADR 0017).
+- Scan button: scan -> verify -> load for the whole location, only this folder, or a new location, then the
+  folder is read again (ADR 0016 §4, ADR 0022; the steps are run by scan_runner.py).
 
 The Cypher queries are in neo4j_scripts/tag_photos/ (one query per file, ADR 0016).
 Full documentation: tools/tag_photos.md.
@@ -27,9 +29,12 @@ import copy
 import csv
 import hashlib
 import os
+import queue
 import re
 import shutil
 import sys
+import threading
+import time
 import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -42,9 +47,11 @@ from PIL import Image, ImageOps, ImageTk
 # Importing scan_photos also registers the HEIC plugin (ADR 0013).
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
-from scan_photos import detect_source_ref, find_images, make_file_id  # noqa: E402
+from scan_photos import detect_source_ref, find_images, make_file_id, slugify  # noqa: E402
 # Connection code shared with scan_photos.py (graph_db.py in the project root).
 from graph_db import DATABASE_NAME, DATABASES, connect, read_neo4j_auth, run_read  # noqa: E402,F401
+# The Scan button's scan -> verify -> load (scan_runner.py in the project root, ADR 0022).
+import scan_runner  # noqa: E402
 
 QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
 QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter",
@@ -59,10 +66,10 @@ BACKUP_NAME = re.compile(r"^\d{8}T\d{6}Z$")  # only folders named like this are 
 NAME_SEPARATOR = ";"
 MANUAL = "manual"
 
-REASON_NO_LOCATION = ("This folder is not inside any scanned storage location. Scan and load it first "
-                      "(scan_photos.py; a Scan button comes in step 6G).")
-REASON_NOT_SCANNED = "Not scanned yet: this file is not in the graph. Scan and load this location first."
-REASON_CHANGED = "Changed since the last scan (file size differs). Scan and load again before tagging."
+REASON_NO_LOCATION = ("This folder is not inside any scanned storage location. Use the Scan button to add it "
+                      "as a new location.")
+REASON_NOT_SCANNED = "Not scanned yet: this file is not in the graph. Use the Scan button before tagging."
+REASON_CHANGED = "Changed since the last scan (file size differs). Use the Scan button before tagging."
 REASON_UNREADABLE = "This file cannot be read."
 
 
@@ -173,6 +180,50 @@ def find_location(own_ref, locations, exact):
         warning = ("this folder is inside more than one storage location (nested locations); "
                    "using the innermost one")
     return loc, up, warning
+
+
+def check_new_location(name, own_ref, locations, exact):
+    """Refusal text for a new location for the open folder, or None when allowed (ADR 0022 §5).
+    own_ref: the folder's source_ref; exact: True in test mode (--source-ref given)."""
+    name = clean_name(name)
+    if not name:
+        return "Type a name for the new location."
+    try:
+        storage_id = slugify(name)
+    except ValueError:
+        return "The name must contain at least one letter or digit."
+    taken = next((loc for loc in locations if loc["storage_id"] == storage_id), None)
+    if taken:
+        return (f"The name gives the ID '{storage_id}', which the location '{taken['name']}' already uses. "
+                "Choose another name.")
+    if not own_ref:
+        return ("The drive of this folder could not be identified (no source_ref), so this tool could never "
+                "find the location again (ADR 0010).")
+    if exact:
+        return None
+    own = split_ref(own_ref)
+    if own is None:
+        return "The source_ref of this folder is not in the form kind:id:/folder (ADR 0010)."
+    for loc in locations:
+        ref = split_ref(loc["source_ref"])
+        if ref is None or ref[0] != own[0] or ref[1].casefold() != own[1].casefold():
+            continue
+        if len(ref[2]) > len(own[2]) and \
+                [p.casefold() for p in ref[2][:len(own[2])]] == [p.casefold() for p in own[2]]:
+            return (f"This folder contains the location '{loc['name']}'. Nested locations would give its files "
+                    "two File nodes (false duplicates, ADR 0016). Choose a folder that contains no location.")
+    return None
+
+
+def scan_command_for(db, folder, info, choice, name="", location_type="", source_ref=None):
+    """The scanner command for a choice of the Scan dialog (ADR 0022 §5):
+    'whole' = the whole location of the folder, 'folder' = only the open folder (--scope),
+    'new' = the open folder as a new location with this name and type."""
+    if choice == "new":
+        return scan_runner.scan_command(db, folder, clean_name(name), location_type.strip(), None, source_ref)
+    loc = info["location"]
+    scope = folder if choice == "folder" else None
+    return scan_runner.scan_command(db, info["root"], loc["name"], loc.get("type") or "", scope, source_ref)
 
 
 # ---------------------------------------------------------------------------
@@ -512,17 +563,86 @@ def backup_tags(driver, queries, root):
 # ---------------------------------------------------------------------------
 # Window
 # ---------------------------------------------------------------------------
+class ProgressWindow:
+    """Shown while the Scan button's steps run (ADR 0022 §3): step, elapsed time, files done / total during the
+    scan, and Cancel during the scan step only. It takes all input (grab), so nothing else can be started.
+    https://docs.python.org/3/library/tkinter.ttk.html#progressbar"""
+
+    def __init__(self, parent, db, cancel_fn):
+        self.cancel_fn = cancel_fn
+        self.started = time.monotonic()
+        self.win = tk.Toplevel(parent)
+        self.win.title(f"Scan ({db} database)")
+        self.win.transient(parent)
+        self.win.resizable(False, False)
+        self.win.protocol("WM_DELETE_WINDOW", self.on_cancel)  # closing = Cancel, only possible while scanning
+        frame = ttk.Frame(self.win, padding=14)
+        frame.pack(fill="both", expand=True)
+        self.step = tk.StringVar(value="1/3 Scanning")
+        self.detail = tk.StringVar(value="Reading the graph and listing the files...")
+        self.elapsed = tk.StringVar(value="Elapsed: 0:00:00")
+        ttk.Label(frame, textvariable=self.step, font=("", 10, "bold")).pack(anchor="w")
+        self.bar = ttk.Progressbar(frame, length=380, mode="indeterminate")
+        self.bar.pack(fill="x", pady=8)
+        self.bar.start(15)
+        ttk.Label(frame, textvariable=self.detail).pack(anchor="w")
+        ttk.Label(frame, textvariable=self.elapsed, foreground="gray").pack(anchor="w", pady=(2, 8))
+        self.cancel_button = ttk.Button(frame, text="Cancel scan", command=self.on_cancel)
+        self.cancel_button.pack(anchor="e")
+        self.win.grab_set()  # all input goes to this window: https://www.tcl-lang.org/man/tcl8.6/TkCmd/grab.htm
+
+    def handle(self, event):
+        if event[0] == "step":
+            _, n, name = event
+            self.step.set(f"{n}/{len(scan_runner.STEPS)} {name}")
+            if n > 1:  # verify and load: no progress, no Cancel (ADR 0022 §3)
+                self.cancel_button.config(state="disabled")
+                self.detail.set("")
+                self.bar.config(mode="indeterminate", value=0)
+                self.bar.start(15)
+        elif event[0] == "progress":
+            _, done, total, unchanged = event
+            if str(self.bar["mode"]) != "determinate":
+                self.bar.stop()
+                self.bar.config(mode="determinate", maximum=max(total, 1))
+            self.bar["value"] = done
+            self.detail.set(f"{done} / {total} files ({unchanged} unchanged)")
+
+    def tick(self):
+        seconds = int(time.monotonic() - self.started)
+        self.elapsed.set(f"Elapsed: {seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}")
+
+    def on_cancel(self):
+        if self.cancel_fn():
+            self.step.set("Cancelling the scan...")
+            self.cancel_button.config(state="disabled")
+
+    def close(self):
+        self.bar.stop()
+        self.win.grab_release()
+        self.win.destroy()
+
+
 class TagApp:
-    def __init__(self, root, folder, db, location_text, session, save_fn, reload_fn, backup_fn):
-        """save_fn(changes) writes to the graph; reload_fn() returns a fresh TagSession read from the graph;
-        backup_fn() writes the backup after a Save and returns (folder name or None if unchanged, deleted)."""
+    def __init__(self, root, folder, db, session, info, save_fn, reload_fn, backup_fn, source_ref=None,
+                 make_run=None):
+        """info: from open_folder. save_fn(changes) writes to the graph; reload_fn() returns a fresh
+        (session, info) read from the graph; backup_fn() writes the backup after a Save and returns
+        (folder name or None if unchanged, deleted). source_ref: test mode, passed on to the scanner.
+        make_run(scan command) returns the object that runs scan -> verify -> load (scan_runner.ScanRun)."""
         self.root = root
+        self.folder = folder
         self.db = db
-        self.location_text = location_text
+        self.info = info
         self.s = session
         self.save_fn = save_fn
         self.reload_fn = reload_fn
         self.backup_fn = backup_fn
+        self.source_ref = source_ref
+        self.make_run = make_run or (lambda command: scan_runner.ScanRun(db, command))
+        self.busy = False                 # a scan is running
+        self.progress = None
+        self.action_buttons = []          # Save and Scan buttons, disabled while a scan runs
         self.saved_once = False
         self.backup_text = ""
         self.current = None               # row id shown on the right
@@ -541,7 +661,8 @@ class TagApp:
         ttk.Label(top, text="Folder:", font=("", 9, "bold")).pack(side="left")
         ttk.Label(top, text=str(folder)).pack(side="left", padx=(4, 16))
         ttk.Label(top, text="Location:", font=("", 9, "bold")).pack(side="left")
-        ttk.Label(top, text=location_text).pack(side="left", padx=(4, 0))
+        self.location_var = tk.StringVar(value=info["text"])
+        ttk.Label(top, textvariable=self.location_var).pack(side="left", padx=(4, 0))
 
         # Bottom: status line.
         self.status = tk.StringVar()
@@ -582,7 +703,10 @@ class TagApp:
         self.entry = ttk.Entry(entry_row)
         self.entry.pack(side="left", fill="x", expand=True, padx=4)
         self.entry.bind("<Return>", self.on_enter)
-        ttk.Button(entry_row, text="Save", command=self.save).pack(side="left")
+        for text, command in (("Save", self.save), ("Scan...", self.scan)):
+            button = ttk.Button(entry_row, text=text, command=command)
+            button.pack(side="left", padx=(0, 4))
+            self.action_buttons.append(button)
 
         entry_row.pack(side="bottom", fill="x", pady=(6, 0))
         scroll.pack(side="right", fill="y")
@@ -710,9 +834,12 @@ class TagApp:
         self.delete_button = ttk.Button(editor, text="Delete person", command=self.delete_person,
                                         state="disabled")
         self.delete_button.grid(row=1, column=5, padx=(0, 6))
-        ttk.Button(editor, text="Save", command=self.save).grid(row=1, column=6)
+        for col, (text, command) in enumerate((("Save", self.save), ("Scan...", self.scan)), start=6):
+            button = ttk.Button(editor, text=text, command=command)
+            button.grid(row=1, column=col, padx=(0, 6))
+            self.action_buttons.append(button)
         ttk.Label(editor, text="Photos = photos in the whole graph. ⚠ = in no photo (can be deleted).",
-                  foreground="gray").grid(row=2, column=0, columnspan=7, sticky="w", pady=(6, 0))
+                  foreground="gray").grid(row=2, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
         editor.pack(side="bottom", fill="x", pady=(6, 0))
         scroll.pack(side="right", fill="y")
@@ -797,6 +924,8 @@ class TagApp:
     # =======================================================================
     def save(self):
         """Write all changes in one transaction, then re-read from the graph. Returns True when saved."""
+        if self.busy:
+            return False
         self.apply_entry()
         if self.person_fields_changed() and not self.apply_person():
             return False
@@ -818,7 +947,7 @@ class TagApp:
             return False
         self.saved_once = True
         self.backup_text = self.run_backup()
-        self.reload_after_save()
+        self.reload()
         return True
 
     def run_backup(self):
@@ -832,10 +961,12 @@ class TagApp:
             return "backup FAILED"
         return f"backup {name}" if name else "backup unchanged"
 
-    def reload_after_save(self):
-        """Show exactly what is now in the graph; keep the selected photo and person when they still exist."""
+    def reload(self):
+        """After a Save or a scan: show exactly what is now in the graph (also a new location); keep the
+        selected photo and person when they still exist."""
         selected, person = self.current, self.current_person
-        self.s = self.reload_fn()
+        self.s, self.info = self.reload_fn()
+        self.location_var.set(self.info["text"])
         self.current = self.current_person = None
         self.fill_photo_table()
         self.refresh_persons_table()
@@ -847,7 +978,142 @@ class TagApp:
             self.ptable.selection_set(person)
         self.update_status()
 
+    # =======================================================================
+    # Scan button (ADR 0016 §4, ADR 0022)
+    # =======================================================================
+    def scan(self):
+        if self.busy:
+            return
+        self.apply_entry()
+        if self.person_fields_changed() and not self.apply_person():
+            return
+        if self.s.is_dirty():
+            if not messagebox.askokcancel(
+                    "Unsaved changes", "The folder is read again after the scan, so unsaved changes must be "
+                                       "saved first.\n\nSave them and scan?"):
+                return
+            if not self.save():
+                return
+        command = self.ask_scan_command()
+        if command is not None:
+            self.start_scan(command)
+
+    def ask_scan_command(self):
+        """The Scan dialog (ADR 0022 §5). Returns the scanner command, or None when cancelled."""
+        info = self.info
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Scan ({self.db} database)")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        frame = ttk.Frame(dlg, padding=14)
+        frame.pack(fill="both", expand=True)
+        name_var, type_var = tk.StringVar(), tk.StringVar()
+        if info["location"] is not None:
+            choice = tk.StringVar(value="whole")
+            ttk.Label(frame, text=f"Scan and load into the {self.db} database:").pack(anchor="w")
+            ttk.Radiobutton(frame, text=f"Whole location '{info['location']['name']}'", variable=choice,
+                            value="whole").pack(anchor="w", pady=(8, 0))
+            if self.folder != info["root"]:
+                ttk.Radiobutton(frame, text="Only this folder (with its subfolders)", variable=choice,
+                                value="folder").pack(anchor="w")
+        else:
+            choice = tk.StringVar(value="new")
+            ttk.Label(frame, text="This folder is in no storage location. It is added as a new location,\n"
+                                  f"scanned as a whole and loaded into the {self.db} database.").pack(anchor="w")
+            fields = ttk.Frame(frame)
+            fields.pack(anchor="w", pady=(8, 0))
+            for row, (label, var) in enumerate((("Name (required):", name_var),
+                                                ("Type (optional, e.g. external drive):", type_var))):
+                ttk.Label(fields, text=label).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=2)
+                field = ttk.Entry(fields, textvariable=var, width=32)
+                field.grid(row=row, column=1, sticky="w", pady=2)
+                if row == 0:
+                    field.focus_set()
+        error = tk.StringVar()
+        ttk.Label(frame, textvariable=error, foreground="red", wraplength=420, justify="left").pack(
+            anchor="w", pady=(8, 0))
+        result = {}
+
+        def ok(_event=None):
+            if choice.get() == "new":
+                problem = check_new_location(name_var.get(), info["own_ref"], info["locations"], info["exact"])
+                if problem:
+                    error.set(problem)
+                    return
+            result["command"] = scan_command_for(self.db, self.folder, info, choice.get(), name_var.get(),
+                                                 type_var.get(), self.source_ref)
+            dlg.destroy()
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(anchor="e", pady=(8, 0))
+        ttk.Button(buttons, text="Scan", command=ok).pack(side="left", padx=(0, 6))
+        ttk.Button(buttons, text="Cancel", command=dlg.destroy).pack(side="left")
+        dlg.bind("<Return>", ok)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.grab_set()
+        dlg.wait_window()  # waits until the dialog is closed: https://www.tcl-lang.org/man/tcl8.6/TkCmd/tkwait.htm
+        return result.get("command")
+
+    def start_scan(self, command):
+        """Run scan -> verify -> load in a background thread; events come back through a queue, read with
+        after() in the main thread (Tkinter is used from the main thread only, ADR 0022 §3).
+        https://docs.python.org/3/library/tkinter.html#threading-model"""
+        self.busy = True
+        for button in self.action_buttons:
+            button.config(state="disabled")
+        self.status.set(f"Scanning ({self.db} database)...")
+        run = self.make_run(command)
+        events = queue.Queue()  # https://docs.python.org/3/library/queue.html
+        self.progress = ProgressWindow(self.root, self.db, run.cancel)
+
+        def work():
+            try:
+                result = run.run(events.put)
+            except Exception as e:  # never leave the window busy forever
+                result = scan_runner.new_result()
+                result["error"] = f"unexpected error ({type(e).__name__})"
+            events.put(("done", result))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(100, self.poll_scan, events)
+
+    def poll_scan(self, events):
+        try:
+            while True:
+                event = events.get_nowait()
+                if event[0] == "done":
+                    self.finish_scan(event[1])
+                    return
+                self.progress.handle(event)
+        except queue.Empty:
+            pass
+        self.progress.tick()
+        self.root.after(100, self.poll_scan, events)
+
+    def finish_scan(self, result):
+        """Close the progress window, re-read the folder if the load was reached, show the result."""
+        self.progress.close()
+        self.progress = None
+        self.busy = False
+        for button in self.action_buttons:
+            button.config(state="normal")
+        for line in scan_runner.terminal_lines(result):  # counts and warnings only, never cypher-shell's text
+            print(line)
+        if result["reached"] == 3:  # the graph may have changed, also after a failed load
+            try:
+                self.reload()
+            except (Neo4jError, ServiceUnavailable, OSError) as e:
+                messagebox.showerror("Scan", f"Reading the folder again from the {self.db} database failed "
+                                             f"({type(e).__name__}). Close the window and open the folder again.")
+        self.update_status()
+        done = result["reached"] == 3 and result["load_ok"]
+        (messagebox.showinfo if done else messagebox.showwarning)("Scan", scan_runner.window_text(result))
+
     def on_close(self):
+        if self.busy:
+            messagebox.showinfo("Scan running", "Wait until the scan has finished. Cancel is possible while "
+                                                "the files are being scanned.")
+            return
         self.apply_entry()
         if self.person_fields_changed() and not self.apply_person():
             return
@@ -886,15 +1152,35 @@ def parse_args(argv):
 
 
 def open_folder(driver, queries, folder, source_ref=None):
-    """Everything the window needs: (session, location text, warning or None). No window code."""
+    """Everything the window needs: (session, info). No window code. info:
+    location (or None), root (the location's root folder, or None), own_ref (the folder's source_ref),
+    exact (test mode), locations (all in the graph), text (for the window), warning (or None)."""
     locations = run_read(driver, queries["read_locations"])
-    own_ref = source_ref if source_ref is not None else detect_source_ref(folder)
-    location, up, warning = find_location(own_ref, locations, exact=source_ref is not None)
+    exact = source_ref is not None
+    own_ref = source_ref if exact else detect_source_ref(folder)
+    location, up, warning = find_location(own_ref, locations, exact=exact)
     rows = read_folder(driver, queries, folder, location, up)
     persons = read_persons(driver, queries)
     counter = run_read(driver, queries["read_counter"])
-    text = location["name"] if location else "none (not scanned)"
-    return TagSession(rows, persons, counter[0]["last"] if counter else 0), text, warning
+    root = None
+    if location is not None:
+        root = folder
+        for _ in range(up):
+            root = root.parent
+    info = {"location": location, "root": root, "own_ref": own_ref, "exact": exact, "locations": locations,
+            "text": location["name"] if location else "none (not scanned)", "warning": warning}
+    return TagSession(rows, persons, counter[0]["last"] if counter else 0), info
+
+
+def print_opened(db, session, info):
+    """Terminal: counts only."""
+    if info["warning"]:
+        print(f"WARNING: {info['warning']}")
+    kinds = {}
+    for row in session.rows.values():
+        kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
+    print(f"{db} database: {kinds.get('photo', 0)} photos; greyed out: "
+          f"{sum(v for k, v in kinds.items() if k != 'photo')}; {len(session.persons)} persons.")
 
 
 def main(argv=None):
@@ -913,20 +1199,20 @@ def main(argv=None):
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
     try:
-        session, location_text, warning = open_folder(driver, queries, folder, args.source_ref)
-        if warning:
-            print(f"WARNING: {warning}")
-        kinds = {}
-        for row in session.rows.values():
-            kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
-        print(f"{args.db} database: {kinds.get('photo', 0)} photos; greyed out: "
-              f"{sum(v for k, v in kinds.items() if k != 'photo')}; {len(session.persons)} persons.")
+        session, info = open_folder(driver, queries, folder, args.source_ref)
+        print_opened(args.db, session, info)
+
+        def reload():
+            session, info = open_folder(driver, queries, folder, args.source_ref)
+            print_opened(args.db, session, info)
+            return session, info
 
         root = tk.Tk()
-        TagApp(root, folder, args.db, location_text, session,
+        TagApp(root, folder, args.db, session, info,
                save_fn=lambda changes: save_changes(driver, queries, changes),
-               reload_fn=lambda: open_folder(driver, queries, folder, args.source_ref)[0],
-               backup_fn=lambda: backup_tags(driver, queries, backup_root(args.db)))
+               reload_fn=reload,
+               backup_fn=lambda: backup_tags(driver, queries, backup_root(args.db)),
+               source_ref=args.source_ref)
         root.mainloop()
     finally:
         driver.close()

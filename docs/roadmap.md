@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-02 · **Resume at:** Step 6G Scan button (plan below).
+**Last updated:** 2026-12-03 · **Resume at:** Step 6G2 notices (plan below).
 
 ## Steps
 
@@ -242,10 +242,26 @@ Revised order: model first, then test data in the graph, then the tool on top of
   all 6 queries of `cleaning-up.md` (taken from the doc) give the expected rows, the delete queries only
   delete what they say. Reset (wipe, scan fixtures, load, restore tags): `check_test_load` as before + `j`, `k`;
   `check_test_restore` as in 6D; `check_tag_photos.py` 106 checks, 0 failed; 6F2 scanner checks 15/15.
-- **G. Scan button** ⬜: runs the scanner with `--db` and `--scope`; whole location / only this folder; new location with a name; refuses nested
-  locations; runs scan → verify → load; counts only. Also (ADR 0021): a warning on a photo that `REPLACES` a
-  tagged photo, with "move the tags?", and a notice when the location has missing Files, both pointing to
-  `docs/cleaning-up.md`.
+- **G. Scan button** 🔶 ([ADR 0022](adr/0022-scan-button-runs-scan-verify-load.md)), in three parts:
+  - **G1 Scan button** ✅ (2026-12-03): new `scan_runner.py` (project root, no window code) runs the documented
+    commands as separate programs: scan → verify → load (`docker exec … cypher-shell`); stops on scanner exit 2,
+    failed verify; exit 1 continues; folder re-read whenever the load was reached. Scanner prints
+    `Progress: <done> / <total> files (<n> unchanged)` (first file, at most every 2 s, last file). Window: Scan...
+    next to Save (both tabs); "Save them and scan?" first; dialog whole location / only this folder (not at the
+    root) / new location (name, optional type; refused when the ID is taken, the folder contains a location, or no
+    `source_ref`); progress window (step, elapsed, files / total, Cancel during the scan only); window cannot be
+    used or closed meanwhile; result message (cypher-shell errors only there, never in the terminal).
+    `read_locations.cypher` returns `type`, passed back as `--location-type`: `load.cypher` sets the type from every
+    scan, so a scan without it would remove it. Container names in `graph_db.DATABASES`. `open_folder` returns
+    `(session, info)`. Short "Scan button" section in `tools/tag_photos.md` (rest rewritten in H).
+    New `tests/check_scan_button.py` (README "Testing"): 71 checks, 0 failed. Reset after it: `check_test_load`
+    and `check_test_restore` as before, `check_tag_photos.py` 106 checks, 0 failed.
+  - **G2 notices** ⬜ (ADR 0021): a notice when the location has missing Files; a warning on a photo that
+    `REPLACES` a tagged photo, with "move the tags?" (Save also deletes the old Photo's `manual` Faces, same
+    transaction). To decide first: how a "different picture, keep both" answer is recorded, so the warning stops.
+    Both point to `docs/cleaning-up.md` (update its "Planned" lines).
+  - **G3 tests** ⬜: `tests/check_tag_photos.py` additions for G2; manual checklist `tests/manual_tag_photos.md`
+    for the Scan button (dialog, progress, Cancel, result message), run by the user.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
   (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
 

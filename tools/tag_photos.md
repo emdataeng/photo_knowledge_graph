@@ -8,6 +8,53 @@ One **Save** writes both `face_tags.csv` and `persons.csv`.
 Decisions and reasons: [ADR 0014](../docs/adr/0014-tag-persons-in-a-local-window.md) (tagging),
 [ADR 0015](../docs/adr/0015-persons-and-faces-from-manual-tags.md) (persons and faces).
 
+> **Out of date (2026-12-03):** since [ADR 0016](../docs/adr/0016-graph-is-source-of-truth-for-tags.md) the tool
+> reads and writes the Neo4j graph, not CSVs, and is started with
+> `.venv\Scripts\python tools\tag_photos.py --folder <folder> --db test|real`.
+> Only the section "Scan button" below is current; the rest of this page is rewritten in roadmap step 6H.
+
+## Scan button
+
+Decisions: [ADR 0016](../docs/adr/0016-graph-is-source-of-truth-for-tags.md) §4,
+[ADR 0022](../docs/adr/0022-scan-button-runs-scan-verify-load.md).
+
+**Scan...** (next to Save, on both tabs) scans the open folder, checks the scan and loads it into the database
+the window was started with (`--db`). Then it reads the folder again, so new and changed files become taggable.
+
+1. **Unsaved changes** must be saved first: the button asks "Save them and scan?" (OK = save, then scan).
+2. **What to scan:**
+   - Folder inside a location: **Whole location '\<name\>'** or **Only this folder (with its subfolders)**. The second
+     choice is not shown when the folder is the location's root.
+   - Folder in no location: it becomes a **new location**. Type a **name** (required) and a **type** (optional,
+     e.g. `external drive`). Refused, with the reason shown in red, when:
+     - the name gives an ID (`storage_id`) that another location already uses;
+     - the folder **contains** an existing location (nested locations would give its files two File nodes);
+     - the folder's drive cannot be identified (no `source_ref`), so the tool could never find the location again.
+3. **Progress window:** the step (`1/3 Scanning`, `2/3 Verifying`, `3/3 Loading`), the elapsed time and, while
+   scanning, files done / total with a bar. **Cancel scan** works only during step 1; then nothing is loaded.
+   While the steps run, the tagging window cannot be used or closed.
+4. **Result:** a message with the scanner's summary and warnings (counts only), the verify line, and
+   "Scan, verify and load done." or what went wrong. If the load failed, cypher-shell's error lines are shown in
+   that message (never in the terminal). The terminal shows the same lines without cypher-shell's text.
+
+The button runs exactly these commands (`<db>` = `test` or `real`; `<container>` = `photo_project_graph_test` or
+`photo_project_graph_real`), from the project root:
+
+```powershell
+.venv\Scripts\python scan_photos.py --db <db> --source <location root> --out data\<db> --location-name "<name>" --location-type "<type>" [--scope <open folder>] [--source-ref <ref>]
+.venv\Scripts\python scan_photos.py --verify --out data\<db>
+$auth = 'export NEO4J_USERNAME="${NEO4J_AUTH%%/*}" NEO4J_PASSWORD="${NEO4J_AUTH#*/}"'
+docker exec <container> sh -c "$auth; cypher-shell -f /scripts/load.cypher --param `"file_path_root => 'file:///<db>/'`""
+```
+
+- `--location-type` is left out only when the location has no type. For an existing location the button passes
+  the type stored in the graph: `load.cypher` sets the type from every scan, so a scan without it would remove it.
+- `--source-ref` is passed only in test mode (the window was started with `--source-ref`).
+- The scan step stops and nothing is loaded when the scanner exits with 2 (e.g. database not running) or verify
+  fails. Exit code 1 (some files could not be read) continues; details are in `data\<db>\scan_errors.log`.
+- Needs Docker Desktop running and `docker` on `PATH`, because the load runs cypher-shell inside the container.
+- With `--db real` the button scans and loads your **real** photos into `neo4j-real`.
+
 ## Run
 
 From the project root:

@@ -262,6 +262,18 @@ something for you to decide add their section there.
   the end, and writes its backups to `data/test/tags_backup_check/` (deleted at the end). What only a
   person can check (the picture, clicks, messages) is in the manual checklist
   [`tests/manual_tag_photos.md`](tests/manual_tag_photos.md).
+- **Scan button:** [`tests/check_scan_button.py`](tests/check_scan_button.py) tests the tagging window's
+  Scan button ([ADR 0022](docs/adr/0022-scan-button-runs-scan-verify-load.md)): the commands it runs, the
+  progress lines, new / scoped / whole scans into `neo4j-test`, where it stops (scanner error, verify failure,
+  load failure, database down), Cancel, and the hidden window. Run it after the test load above:
+  ```powershell
+  .venv\Scripts\python tests\check_scan_button.py
+  ```
+  It must end with `0 failed` (exit code 0). It refuses to run unless the graph holds only `test:fixtures` and
+  `data/test/` has no uncommitted changes. **Be aware:** it scans copies of the fixtures as extra locations,
+  **stops and restarts the `photo_project_graph_test` container** once, and at the end **resets the test
+  database**: it deletes all nodes, runs `git restore data/test`, loads `data/test/` and restores
+  `tags_fixture/`. It never touches `neo4j-real`.
 
 ## License
 
