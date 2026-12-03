@@ -18,6 +18,8 @@ Test example (the fixtures are scanned with source_ref "test:fixtures", not a dr
   restore_tags.cypher reads); unchanged backups are skipped, the last 30 are kept (ADR 0017).
 - Scan button: scan -> verify -> load for the whole location, only this folder, or a new location, then the
   folder is read again (ADR 0016 §4, ADR 0022; the steps are run by scan_runner.py).
+- Notices (ADR 0023): a yellow bar when the location has missing Files; on a photo that REPLACES a tagged photo,
+  "same picture" (move or copy the tags, decided by the graph) or "different picture", saved with the next Save.
 
 The Cypher queries are in neo4j_scripts/tag_photos/ (one query per file, ADR 0016).
 Full documentation: tools/tag_photos.md.
@@ -54,7 +56,7 @@ from graph_db import DATABASE_NAME, DATABASES, connect, read_neo4j_auth, run_rea
 import scan_runner  # noqa: E402
 
 QUERY_DIR = PROJECT_ROOT / "neo4j_scripts" / "tag_photos"
-QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter",
+QUERY_NAMES = ["read_locations", "read_folder", "read_persons", "read_counter", "read_missing", "save_replaces",
                "save_counter", "save_persons", "delete_faces", "save_faces", "delete_persons",
                "recompute_person_count", "recompute_ages",
                "export_persons", "export_faces", "export_detected_in", "export_of_person", "export_counters"]
@@ -65,6 +67,9 @@ BACKUP_TIME_FORMAT = "%Y%m%dT%H%M%SZ"  # same format as scan_id (ADR 0012)
 BACKUP_NAME = re.compile(r"^\d{8}T\d{6}Z$")  # only folders named like this are backups (counted, pruned)
 NAME_SEPARATOR = ";"
 MANUAL = "manual"
+# Replaced-photo decisions (ADR 0023): REPLACES.tags_decision value -> text in the window.
+DECISION_TEXT = {"moved": "same picture, tags moved", "copied": "same picture, tags copied",
+                 "kept": "different picture, kept separate"}
 
 REASON_NO_LOCATION = ("This folder is not inside any scanned storage location. Use the Scan button to add it "
                       "as a new location.")
@@ -264,12 +269,19 @@ def read_folder(driver, queries, folder, location, up):
                         manual.append(face["person_ids"][0])
                     else:
                         fixed.append(face)  # not manual (e.g. Immich, later) or no person yet: read-only
+                # Replacements still to decide (ADR 0023). They belong to the Photo, so every File of it returns
+                # the same list: taken once. Only persons of tags with a Person count.
+                replaces = []
+                for r in rec["replaces"]:
+                    pids = [pid for pid in r["old_person_ids"] if pid]
+                    if pids:
+                        replaces.append({**r, "old_person_ids": pids})
                 rows[rid] = {"kind": "photo", "photo_id": rec["photo_id"], "paths": [],
-                             "manual": manual, "fixed": fixed, "reason": ""}
+                             "manual": manual, "fixed": fixed, "replaces": replaces, "reason": ""}
             rows[rid]["paths"].append(path)
     for i, (path, kind, reason) in enumerate(file_rows):
         rows[f"file:{i}"] = {"kind": kind, "photo_id": None, "paths": [path],
-                             "manual": [], "fixed": [], "reason": reason}
+                             "manual": [], "fixed": [], "replaces": [], "reason": reason}
     return rows
 
 
@@ -313,6 +325,65 @@ class TagSession:
             for f in row["fixed"]:
                 for pid in f["person_ids"]:
                     self.fixed_count[pid] = self.fixed_count.get(pid, 0) + 1
+        # Replaced-photo decisions not saved yet (ADR 0023), in the order they were made:
+        # {(rid, old_photo_id, file_id): {"entry", "decision", "before" (the row's tags before it)}}
+        self.decisions = {}
+
+    # --- replaced photos (ADR 0023) ------------------------------------------
+    @staticmethod
+    def replace_key(rid, entry):
+        return rid, entry["old_photo_id"], entry["file_id"]
+
+    def replacements(self, rid):
+        return self.rows[rid].get("replaces", [])
+
+    def decision(self, rid, entry):
+        """'moved' / 'copied' / 'kept' when decided here (not saved yet), else None."""
+        d = self.decisions.get(self.replace_key(rid, entry))
+        return d["decision"] if d else None
+
+    def pending(self, rid):
+        """Replacements of this row still to decide."""
+        return [e for e in self.replacements(rid) if self.decision(rid, e) is None]
+
+    def old_person_ids(self, entry):
+        """The old Photo's persons, alphabetically (as names are shown on open)."""
+        return sorted((pid for pid in entry["old_person_ids"] if pid in self.persons),
+                      key=lambda pid: name_key(self.persons[pid]["fullname"]))
+
+    def old_names_text(self, entry):
+        return "; ".join(self.persons[pid]["fullname"] for pid in self.old_person_ids(entry))
+
+    def decide(self, rid, entry, same):
+        """Answer for one replacement. same=True: same picture, the old Photo's persons are added to this row's
+        tags; moved when the old Photo has no File, copied when it still has one (decided by the graph).
+        same=False: different picture, kept separate. Returns the decision, or None if not possible."""
+        key = self.replace_key(rid, entry)
+        if not self.editable(rid) or key in self.decisions or entry not in self.replacements(rid):
+            return None
+        decision = "kept" if not same else ("copied" if entry["old_has_file"] else "moved")
+        self.decisions[key] = {"entry": entry, "decision": decision, "before": list(self.tags[rid])}
+        if same:
+            self.tags[rid] = self.tags[rid] + [pid for pid in self.old_person_ids(entry) if pid not in self.tags[rid]]
+        return decision
+
+    def undo(self, rid, entry):
+        """Drop a decision not saved yet: the row's tags go back to what they were before it. Decisions made
+        later on the same row are dropped too (their tags were added on top). Returns True if undone."""
+        key = self.replace_key(rid, entry)
+        if key not in self.decisions:
+            return False
+        keys = list(self.decisions)
+        later = [k for k in keys[keys.index(key):] if k[0] == rid]
+        self.tags[rid] = self.decisions[key]["before"]
+        for k in later:
+            del self.decisions[k]
+        return True
+
+    def moved_away(self, pid):
+        """Faces of this person on old Photos that a pending 'moved' decision deletes on Save."""
+        return sum(1 for d in self.decisions.values()
+                   if d["decision"] == "moved" and pid in d["entry"]["old_person_ids"])
 
     # --- reading -----------------------------------------------------------
     def editable(self, rid):
@@ -329,9 +400,10 @@ class TagSession:
         return "; ".join(names)
 
     def usage(self, pid):
-        """Number of photos the person is in: outside this folder + tags here + read-only faces here."""
+        """Number of photos the person is in: outside this folder (minus old Photos whose tags are moved away)
+        + tags here + read-only faces here."""
         here = sum(1 for pids in self.tags.values() if pid in pids)
-        return self.outside.get(pid, 0) + here + self.fixed_count.get(pid, 0)
+        return self.outside.get(pid, 0) - self.moved_away(pid) + here + self.fixed_count.get(pid, 0)
 
     def find_by_name(self, name):
         key = name_key(name)
@@ -342,7 +414,7 @@ class TagSession:
         return set(self.tags[rid]) != set(self.tags_orig[rid])
 
     def is_dirty(self):
-        if self.deleted or any(self.tags_changed(rid) for rid in self.tags):
+        if self.deleted or self.decisions or any(self.tags_changed(rid) for rid in self.tags):
             return True
         if set(self.persons) != set(self.persons_orig):
             return True
@@ -430,8 +502,17 @@ class TagSession:
             removed += [make_face_id(photo_id, pid) for pid in sorted(before - now)]
             added += [{"face_id": make_face_id(photo_id, pid), "photo_id": photo_id, "person_id": pid}
                       for pid in sorted(now - before)]
+        # Replaced photos (ADR 0023): the persons added to the new Photo are in `added` above; a move also
+        # deletes the old Photo's manual Faces.
+        decisions = []
+        for (rid, old_id, file_id), d in self.decisions.items():
+            decisions.append({"new_photo_id": self.rows[rid]["photo_id"], "old_photo_id": old_id,
+                              "file_id": file_id, "decision": d["decision"]})
+            if d["decision"] == "moved":
+                removed += [make_face_id(old_id, pid) for pid in d["entry"]["old_person_ids"]
+                            if make_face_id(old_id, pid) not in removed]
         return {"new_ids": new_ids, "persons": persons, "removed_faces": removed, "added_faces": added,
-                "deleted_persons": sorted(self.deleted, key=id_number)}
+                "deleted_persons": sorted(self.deleted, key=id_number), "decisions": decisions}
 
 
 # ---------------------------------------------------------------------------
@@ -469,7 +550,10 @@ def save_changes(driver, queries, ch):
         if ch["deleted_persons"]:  # 5.
             expect(tx.run(queries["delete_persons"], person_ids=ch["deleted_persons"]), "deleted",
                    len(ch["deleted_persons"]), "persons deleted")
-        tx.run(queries["recompute_person_count"]).consume()  # 6.
+        if ch.get("decisions"):  # 6. replaced-photo decisions (ADR 0023); its tags are in steps 3 and 4
+            expect(tx.run(queries["save_replaces"], decisions=ch["decisions"]), "saved",
+                   len(ch["decisions"]), "replaced-photo decisions saved")
+        tx.run(queries["recompute_person_count"]).consume()  # 7.
         tx.run(queries["recompute_ages"]).consume()
 
     with driver.session(database=DATABASE_NAME) as session:
@@ -663,6 +747,9 @@ class TagApp:
         ttk.Label(top, text="Location:", font=("", 9, "bold")).pack(side="left")
         self.location_var = tk.StringVar(value=info["text"])
         ttk.Label(top, textvariable=self.location_var).pack(side="left", padx=(4, 0))
+        self.top_frame = top
+        # Yellow notice under the top line when the location has missing Files (ADR 0023 §1); shown by update_notice.
+        self.notice = tk.Label(root, text="", bg="#fff3c4", fg="#5c4400", anchor="w", padx=8, pady=4)
 
         # Bottom: status line.
         self.status = tk.StringVar()
@@ -673,6 +760,7 @@ class TagApp:
         self.build_photos_tab()
         self.build_persons_tab()
         self.tabs.bind("<<NotebookTabChanged>>", lambda e: self.apply_entry())
+        self.update_notice()
 
         self.refresh_persons_table()
         first = self.table.get_children()
@@ -718,6 +806,8 @@ class TagApp:
         self.file_label.pack(side="bottom", fill="x", pady=(6, 0))
         self.image_label = ttk.Label(right, anchor="center")
         self.image_label.pack(fill="both", expand=True)
+        # Replaced-photo panel above the file path (ADR 0023 §3); shown by refresh_replace_panel.
+        self.replace_frame = ttk.Frame(right, padding=(0, 6, 0, 0))
         self.image_label.bind("<Configure>", lambda e: self.render_image())
 
         self.fill_photo_table()
@@ -742,7 +832,12 @@ class TagApp:
         fixed = self.s.fixed_text(rid)
         if fixed:
             text = f"{text}  [not editable: {fixed}]" if text else f"[not editable: {fixed}]"
-        return text
+        extra = []
+        for entry in self.s.replacements(rid):  # ADR 0023
+            decision = self.s.decision(rid, entry)
+            extra.append(f"({DECISION_TEXT[decision]}: not saved yet)" if decision else
+                         f"⚠ replaces a tagged photo: {self.s.old_names_text(entry)}")
+        return "  ".join([text] + extra) if text else "  ".join(extra)
 
     def on_select(self, _event=None):
         selected = self.table.selection()
@@ -782,6 +877,7 @@ class TagApp:
         if row["reason"]:
             lines.insert(0, row["reason"])
         self.file_label.config(text="\n".join(lines))
+        self.refresh_replace_panel()
         try:
             with Image.open(row["paths"][0]) as img:
                 self.pil_image = ImageOps.exif_transpose(img)  # rotate as the camera intended
@@ -791,6 +887,75 @@ class TagApp:
             self.image_label.config(image="", text=f"Cannot display this image ({type(e).__name__})")
             return
         self.render_image()
+
+    # --- replaced photos (ADR 0023) -----------------------------------------
+    def refresh_replace_panel(self):
+        """Under the picture: decisions made here (with Undo), then the first replacement still to decide
+        (one after the other). Hidden when the row has none."""
+        for child in self.replace_frame.winfo_children():
+            child.destroy()
+        rid = self.current
+        entries = self.s.replacements(rid) if rid is not None and self.s.editable(rid) else []
+        if not entries:
+            self.replace_frame.pack_forget()
+            return
+        for entry in entries:
+            decision = self.s.decision(rid, entry)
+            if decision:
+                line = ttk.Frame(self.replace_frame)
+                line.pack(fill="x", pady=(0, 4))
+                ttk.Label(line, text=f"Replaced photo tagged {self.s.old_names_text(entry)}: "
+                                     f"{DECISION_TEXT[decision]} (not saved yet).").pack(side="left")
+                ttk.Button(line, text="Undo", command=lambda e=entry: self.undo_replace(e)).pack(side="left", padx=6)
+        pending = self.s.pending(rid)
+        if pending:
+            entry = pending[0]
+            more = f" ({len(pending) - 1} more after this one)" if len(pending) > 1 else ""
+            tk.Label(self.replace_frame, anchor="w", justify="left", wraplength=700, bg="#fff3c4", fg="#5c4400",
+                     padx=6, pady=4,
+                     text=f"⚠ This file had other content before. That photo is tagged: "
+                          f"{self.s.old_names_text(entry)}.{more}\nIs it the same picture (e.g. rotated or "
+                          f"edited)? See docs/cleaning-up.md, \"Photos with new content\".").pack(fill="x")
+            buttons = ttk.Frame(self.replace_frame)
+            buttons.pack(anchor="w", pady=(4, 0))
+            same = "copy" if entry["old_has_file"] else "move"
+            ttk.Button(buttons, text=f"Same picture ({same} the tags)",
+                       command=lambda: self.decide_replace(entry, True)).pack(side="left", padx=(0, 6))
+            ttk.Button(buttons, text="Different picture (keep separate)",
+                       command=lambda: self.decide_replace(entry, False)).pack(side="left")
+        self.replace_frame.pack(side="bottom", fill="x", before=self.image_label)
+
+    def after_replace_change(self):
+        self.entry.config(state="normal")
+        self.entry.delete(0, "end")
+        self.entry.insert(0, self.s.names_text(self.current))
+        self.table.set(self.current, "persons", self.persons_cell(self.current))
+        self.refresh_persons_table()  # "Photos" counts change with a move
+        self.refresh_replace_panel()
+
+    def decide_replace(self, entry, same):
+        if self.busy or self.current is None:
+            return
+        self.apply_entry()  # keep what was typed first
+        if self.s.decide(self.current, entry, same):
+            self.after_replace_change()
+
+    def undo_replace(self, entry):
+        if self.busy or self.current is None:
+            return
+        self.apply_entry()
+        if self.s.undo(self.current, entry):
+            self.after_replace_change()
+
+    def update_notice(self):
+        """Yellow bar when the location has Files a scan did not find (ADR 0023 §1). Count only."""
+        n = self.info.get("missing", 0)
+        if n:
+            files = "1 file of this location was" if n == 1 else f"{n} files of this location were"
+            self.notice.config(text=f"⚠ {files} not found by a scan. See docs/cleaning-up.md, \"Missing files\".")
+            self.notice.pack(side="top", fill="x", after=self.top_frame)
+        else:
+            self.notice.pack_forget()
 
     def render_image(self):
         if self.pil_image is None:
@@ -967,8 +1132,10 @@ class TagApp:
         selected, person = self.current, self.current_person
         self.s, self.info = self.reload_fn()
         self.location_var.set(self.info["text"])
+        self.update_notice()
         self.current = self.current_person = None
         self.fill_photo_table()
+        self.refresh_replace_panel()  # hidden until a row is selected again
         self.refresh_persons_table()
         if selected and self.table.exists(selected):
             self.table.selection_set(selected)
@@ -1167,7 +1334,11 @@ def open_folder(driver, queries, folder, source_ref=None):
         root = folder
         for _ in range(up):
             root = root.parent
+    missing = 0  # Files of the location not found by a scan (ADR 0021, 0023 §1)
+    if location is not None:
+        missing = run_read(driver, queries["read_missing"], storage_id=location["storage_id"])[0]["missing"]
     info = {"location": location, "root": root, "own_ref": own_ref, "exact": exact, "locations": locations,
+            "missing": missing,
             "text": location["name"] if location else "none (not scanned)", "warning": warning}
     return TagSession(rows, persons, counter[0]["last"] if counter else 0), info
 

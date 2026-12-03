@@ -1,6 +1,6 @@
 # Roadmap and current status
 
-**Last updated:** 2026-12-03 · **Resume at:** Step 6G2 notices (plan below).
+**Last updated:** 2026-12-03 · **Resume at:** Step 6G3 manual checklist (plan below).
 
 ## Steps
 
@@ -256,12 +256,20 @@ Revised order: model first, then test data in the graph, then the tool on top of
     `(session, info)`. Short "Scan button" section in `tools/tag_photos.md` (rest rewritten in H).
     New `tests/check_scan_button.py` (README "Testing"): 71 checks, 0 failed. Reset after it: `check_test_load`
     and `check_test_restore` as before, `check_tag_photos.py` 106 checks, 0 failed.
-  - **G2 notices** ⬜ (ADR 0021): a notice when the location has missing Files; a warning on a photo that
-    `REPLACES` a tagged photo, with "move the tags?" (Save also deletes the old Photo's `manual` Faces, same
-    transaction). To decide first: how a "different picture, keep both" answer is recorded, so the warning stops.
-    Both point to `docs/cleaning-up.md` (update its "Planned" lines).
-  - **G3 tests** ⬜: `tests/check_tag_photos.py` additions for G2; manual checklist `tests/manual_tag_photos.md`
-    for the Scan button (dialog, progress, Cancel, result message), run by the user.
+  - **G2 notices** ✅ (2026-12-03, [ADR 0023](adr/0023-replaced-photo-tag-decision.md)): yellow bar when the
+    location has missing Files (`read_missing.cypher`, count only). A photo that `REPLACES` a tagged photo with no
+    decision shows `⚠ replaces a tagged photo: <names>`; buttons **Same picture (move / copy the tags)** and
+    **Different picture (keep separate)**, Undo, pending until Save. The graph decides move (old Photo has no File:
+    its `manual` Faces deleted) or copy (a File still points to it; a File marked missing counts). Recorded on
+    `REPLACES.tags_decision` (`moved` / `copied` / `kept`) + `tags_decided_on` (defined in `load.cypher`, never
+    touched by the load). Save: new step `save_replaces.cypher` (only undecided; `moved` only without a File;
+    count checked → `SaveConflict`). `read_folder.cypher` returns the pending replacements. Docs: `cleaning-up.md`
+    (window instead of "Planned"), "Notices" in `tools/tag_photos.md`. New `tests/check_replaces.py`: 47 checks,
+    0 failed. Reset after it: `check_test_load` and `check_test_restore` as before, `check_tag_photos.py` 106,
+    `check_scan_button.py` 71, 0 failed.
+  - **G3 manual checklist** ⬜: `tests/manual_tag_photos.md` sections for the Scan button (dialog, progress,
+    Cancel, result message, new location) and the notices (bar, warning, buttons, Undo), run by the user in the
+    real window on `neo4j-test`.
 - **H. Docs and close** ⬜: `tools/tag_photos.md`, `CLAUDE.md` workflow, README, `docs/browser-queries.md`
   (e.g. Faces without `DETECTED_IN`); final test in `neo4j-test`.
 

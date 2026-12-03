@@ -99,8 +99,18 @@ ORDER BY location, path;
 
 After deleting a File whose Photo had no other copy, the Photo has no File: see "Orphan Photos".
 
+### In the tagging window
+When the opened folder's location has missing Files, the tagging window (`tools/tag_photos.py`) shows a yellow
+bar under the Folder/Location line, with the count only
+([ADR 0023](adr/0023-replaced-photo-tag-decision.md)):
+```
+⚠ 1 file of this location was not found by a scan. See docs/cleaning-up.md, "Missing files".
+```
+The bar goes away after a scan that finds the files again, or once the missing Files are deleted with the
+queries above (it is read again after every Scan and Save, and when the window opens).
+
 ### Planned
-- Step 6G: the tagging window shows a notice when the opened location has missing Files.
+- Tool support to review and delete missing Files (today: the queries above).
 
 ---
 
@@ -129,10 +139,12 @@ WARNING: 1 file has new content; its old photo is kept and linked with REPLACES.
 
 ### How to find it (read-only)
 ```cypher
-// Every REPLACES, with the file it happened to and the tags on the old and new Photo.
+// Every REPLACES, with the file it happened to, the decision taken in the tagging window (null = not
+// decided yet) and the tags on the old and new Photo.
 MATCH (new:Photo)-[r:REPLACES]->(old:Photo)
 OPTIONAL MATCH (f:File {file_id: r.file_id})
 RETURN f.path AS path, r.scan_id AS scan_id,
+       r.tags_decision AS decision, r.tags_decided_on AS decided_on,
        new.photo_id AS new_photo, old.photo_id AS old_photo,
        [(fc:Face)-[:DETECTED_IN]->(old) | [(fc)-[:OF_PERSON]->(pe:Person) | pe.fullname][0]] AS old_tags,
        [(fc:Face)-[:DETECTED_IN]->(new) | [(fc)-[:OF_PERSON]->(pe:Person) | pe.fullname][0]] AS new_tags,
@@ -142,18 +154,33 @@ ORDER BY path;
 `[pattern | value]` collects one value per match of the pattern
 (https://neo4j.com/docs/cypher-manual/current/values-and-types/lists/#pattern-comprehension).
 
-### What you can do
-1. **Same picture (rotated, edited): give the new Photo the same tags.** For now, open the folder in the
-   tagging window (`tools/tag_photos.py`), type the names listed in `old_tags` on the new photo, and
-   Save. Then the old Photo can go (see "Orphan Photos"; remove its tags first only if you want to delete
-   it). Tags cannot simply be moved with a query: a Face's `face_id` is computed from the `photo_id`
-   ([ADR 0015](adr/0015-persons-and-faces-from-manual-tags.md)), so it must be created anew.
-2. **Different picture: keep both.** The old Photo keeps its tags as a record of a picture that is no
-   longer on disk; tag the new one normally.
-3. The `REPLACES` relationship can stay: it is the history of that file.
+### What you can do: in the tagging window
+Open the folder in the tagging window (`tools/tag_photos.py`). A photo whose old Photo has tags (tagged by hand)
+and no decision yet shows `⚠ replaces a tagged photo: <names>` in its Persons column. Select it: under the
+picture you see the old Photo's names and two buttons
+([ADR 0023](adr/0023-replaced-photo-tag-decision.md)):
+
+| Button | Use it when | What Save does |
+|---|---|---|
+| **Same picture (move the tags)** | rotated, edited; the old Photo has no File left | the new Photo gets the old names (added to its own); the old Photo's tags are deleted. The old Photo is then an untagged orphan (see "Orphan Photos"). Decision `moved` |
+| **Same picture (copy the tags)** | rotated, edited; the old content still exists on a scanned location (e.g. an untouched copy on a backup drive) | the new Photo gets the old names; the old Photo keeps its tags, because a File still shows it. Decision `copied` |
+| **Different picture (keep separate)** | another picture saved under the same name | no tags change; the old Photo keeps its tags as a record of a picture no longer on disk. Decision `kept` |
+
+- You only answer "same picture?". Whether the tags are moved or copied follows from the graph: does any File
+  still point to the old Photo? The button text shows which one will happen. The graph only knows scanned
+  locations: an old copy on a drive never scanned is not seen, so the tags are moved.
+  A File marked missing (see "Missing files") still counts as a File, so its old Photo is offered **copy**, not
+  move, until that File is deleted with the queries in "Missing files".
+- The decision waits for **Save**, like every other edit; **Undo** next to it puts the names back as they were.
+  The added names can be edited like typed names before saving.
+- Save stores the decision on the `REPLACES` relationship (`tags_decision`, `tags_decided_on`), so the warning
+  does not come back, also after re-loading the scan. Tags are moved or copied by the tool and not with a query:
+  a Face's `face_id` is computed from the `photo_id`
+  ([ADR 0015](adr/0015-persons-and-faces-from-manual-tags.md)), so it must be created anew.
+- An old Photo without tags gives no warning: there is nothing to decide.
+- The `REPLACES` relationship stays: it is the history of that file.
 
 ### Planned
-- Step 6G: the tagging window warns on a photo that `REPLACES` a tagged photo and offers "move the tags?".
 - Later (roadmap, perceptual hashing): compare what the two pictures look like, to tell an edit from a
   different picture.
 

@@ -11,7 +11,8 @@ Decisions and reasons: [ADR 0014](../docs/adr/0014-tag-persons-in-a-local-window
 > **Out of date (2026-12-03):** since [ADR 0016](../docs/adr/0016-graph-is-source-of-truth-for-tags.md) the tool
 > reads and writes the Neo4j graph, not CSVs, and is started with
 > `.venv\Scripts\python tools\tag_photos.py --folder <folder> --db test|real`.
-> Only the section "Scan button" below is current; the rest of this page is rewritten in roadmap step 6H.
+> Only the sections "Scan button" and "Notices" below are current; the rest of this page is rewritten in roadmap
+> step 6H.
 
 ## Scan button
 
@@ -54,6 +55,27 @@ docker exec <container> sh -c "$auth; cypher-shell -f /scripts/load.cypher --par
   fails. Exit code 1 (some files could not be read) continues; details are in `data\<db>\scan_errors.log`.
 - Needs Docker Desktop running and `docker` on `PATH`, because the load runs cypher-shell inside the container.
 - With `--db real` the button scans and loads your **real** photos into `neo4j-real`.
+
+## Notices
+
+Decision: [ADR 0023](../docs/adr/0023-replaced-photo-tag-decision.md). Background and the queries behind them:
+[docs/cleaning-up.md](../docs/cleaning-up.md).
+
+- **Missing files:** when files of the open folder's location were not found by a scan, a yellow bar under the
+  Folder/Location line shows how many (count only) and points to "Missing files" in `docs/cleaning-up.md`. It is
+  read again when the window opens and after every Scan and Save.
+- **Replaced photos:** a file that kept its path but got new content (rotated, edited, or another picture saved
+  under the same name) is a new photo. When the old photo has tags and no decision yet:
+  - its row shows `⚠ replaces a tagged photo: <names>` in the Persons column;
+  - selecting it shows, under the picture, the old names and two buttons:
+    **Same picture (move the tags)** or **Same picture (copy the tags)**, and **Different picture (keep separate)**.
+    *Move* when no File shows the old photo any more (its tags are then deleted), *copy* when a File on a scanned
+    location still shows it (it keeps its tags). The graph decides; the button text tells which.
+  - The names are added to the row at once and can be edited; the decision is written by the next **Save**, in the
+    same transaction as the tags (`REPLACES.tags_decision`, `tags_decided_on`). **Undo** puts the names back.
+  - Several replaced photos on one row are shown one after the other.
+  - If another window decided first, or a scan gave the old photo a File in between, Save is cancelled with
+    "Nothing saved" and nothing changes in the graph: close and open the folder again.
 
 ## Run
 

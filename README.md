@@ -274,6 +274,17 @@ something for you to decide add their section there.
   **stops and restarts the `photo_project_graph_test` container** once, and at the end **resets the test
   database**: it deletes all nodes, runs `git restore data/test`, loads `data/test/` and restores
   `tags_fixture/`. It never touches `neo4j-real`.
+- **Notices (missing Files, replaced photos):** [`tests/check_replaces.py`](tests/check_replaces.py) tests the
+  tagging window's notices ([ADR 0023](docs/adr/0023-replaced-photo-tag-decision.md)): the missing-Files bar,
+  and move / copy / keep of the tags of a replaced photo, Undo, conflicts between windows, and that a re-load
+  keeps the decisions. Run it after the test load above:
+  ```powershell
+  .venv\Scripts\python tests\check_replaces.py
+  ```
+  It must end with `0 failed` (exit code 0). Same safety rules as `check_scan_button.py`: it refuses to run unless
+  the graph holds only `test:fixtures` and `data/test/` has no uncommitted changes. **Be aware:** it scans copies
+  of the fixtures as extra locations and at the end **resets the test database** (deletes all nodes,
+  `git restore data/test`, loads `data/test/`, restores `tags_fixture/`). It never touches `neo4j-real`.
 
 ## License
 

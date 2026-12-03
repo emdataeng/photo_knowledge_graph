@@ -252,7 +252,8 @@ def check_editing(driver, q):
     check("unused new person can be deleted", s.can_delete("p0011"), True)
     check("delete it", s.delete_person("p0011"), True)
     check("back to no changes", (s.is_dirty(), s.changes()),
-          (False, {"new_ids": [], "persons": [], "removed_faces": [], "added_faces": [], "deleted_persons": []}))
+          (False, {"new_ids": [], "persons": [], "removed_faces": [], "added_faces": [], "deleted_persons": [],
+                   "decisions": []}))
 
 
 # ---------------------------------------------------------------------------

@@ -30,3 +30,4 @@ ADRs are not edited after acceptance; a change of mind gets a new ADR that super
 | [0020](0020-scanner-reads-locations-from-graph.md) | The scanner reads locations from the graph; scan facts on the StorageLocation; registry removed | Accepted |
 | [0021](0021-incremental-scan.md) | Incremental scan; missing Files marked; new content linked with `REPLACES` | Accepted |
 | [0022](0022-scan-button-runs-scan-verify-load.md) | The Scan button runs scan, verify and load as separate programs | Accepted |
+| [0023](0023-replaced-photo-tag-decision.md) | Tagging window: notices for missing Files and replaced photos; tag decision recorded on `REPLACES` | Accepted |

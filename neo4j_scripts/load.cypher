@@ -213,6 +213,13 @@ CALL {
 // REPLACES -> the old one, and the old FILE_OF is deleted, so a File always has exactly one FILE_OF.
 // The old Photo is kept with its tags (Faces), even when no File points to it any more.
 // See docs/cleaning-up.md, "Photos with new content". Runs before the FILE_OF load below.
+// REPLACES properties:
+//   file_id, scan_id    set here: the File that changed, and the scan that found the change (only on create)
+//   tags_decision       'moved' | 'copied' | 'kept': the user's answer in the tagging window (ADR 0023)
+//   tags_decided_on     date() of that Save
+// tags_decision and tags_decided_on are written ONLY by tools/tag_photos.py (save_replaces.cypher). This load
+// never touches them: MERGE matches the existing REPLACES and ON CREATE SET only runs for a new one
+// (https://neo4j.com/docs/cypher-manual/current/clauses/merge/), so a re-load keeps the decision.
 LOAD CSV WITH HEADERS FROM ($file_path_root + $file_12) AS row
 WITH row
 CALL {
